@@ -94,11 +94,7 @@ doomsday-watchlist/
 | **Mídia & APIs Externas** | TMDB Image CDN (`image.tmdb.org`), API REST do TMDB (busca opcional de títulos extras) | Pôsteres oficiais em alta resolução com fallback SVG automático e busca opcional de filmes extras. |
 | **Infraestrutura & Deploy** | GitHub Pages, GitHub Actions, Render (Docker Blueprint), Cloudflare Tunnel (`cloudflared`) | Hospedagem 100% gratuita para frontend + backend + banco em nuvem, sem custos fixos. |
 | **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **39 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS e fallback offline. |
-
-### Desenvolvimento Assistido por IA
-
-- **[Google Antigravity](https://antigravity.google/):** utilizado no desenvolvimento colaborativo assistido por agentes para arquitetura do monorepo, implementação completa do backend (Fastify, WebSockets, persistência Turso/SQLite), construção do frontend React, criação da suíte de testes automatizados (Vitest + Playwright), auditoria de segurança e configuração do pipeline gratuito de deploy (GitHub Actions + Render + Turso).
-- **Google Gemini:** utilizado na concepção inicial e prototipagem visual da primeira versão da interface.
+| **Workflow & Ferramentas** | Google Antigravity, Google Gemini, Git | Apoio na prototipagem inicial, aceleração do desenvolvimento, revisão técnica e validação de cenários de teste. |
 
 ---
 
