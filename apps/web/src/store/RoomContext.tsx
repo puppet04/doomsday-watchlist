@@ -202,7 +202,9 @@ interface RoomContextValue {
     nickname: string;
     hostPin: string;
   }) => Promise<void>;
-  joinRoom: (input: { code: string; nickname: string }) => Promise<void>;
+  joinRoom: (input: { code: string; nickname: string; hostPin?: string }) => Promise<void>;
+  hasSavedRoomSession: (code: string) => boolean;
+  reenterSavedRoom: (code: string) => Promise<boolean>;
   enterSoloMode: (nickname?: string) => void;
   hostAuth: (pin: string) => Promise<void>;
   hostLeave: () => Promise<void>;
@@ -852,7 +854,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   );
 
   const joinRoom = useCallback(
-    async (input: { code: string; nickname: string }) => {
+    async (input: { code: string; nickname: string; hostPin?: string }) => {
       const code = sanitizeRoomCode(input.code);
       if (!code) {
         throw new ApiClientError(400, 'VALIDATION_ERROR', 'Informe o código da sala.');
@@ -862,22 +864,71 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         nickname: input.nickname.trim(),
         ...(existingSession?.token ? { resumeToken: existingSession.token } : {}),
       });
-      setBackendReachable(true);
-      setCheckingBackend(false);
-      setIsSoloMode(false);
-      setSoloModeSavedActive(false);
       saveStoredSession({
         roomCode: res.room.code,
         token: res.token,
         participantId: res.participant.id,
         nickname: res.participant.nickname,
       });
-      setRoom(res.room);
+
+      let finalRoom = res.room;
+      let enteredAsHost = res.participant.isHost;
+      const trimmedPin = input.hostPin?.trim();
+      if (trimmedPin && !enteredAsHost) {
+        await http.hostAuth(res.room.code, res.token, trimmedPin);
+        enteredAsHost = true;
+        finalRoom = {
+          ...finalRoom,
+          participants: finalRoom.participants.map((p) =>
+            p.id === res.participant.id ? { ...p, isHost: true } : p
+          ),
+        };
+      }
+
+      setBackendReachable(true);
+      setCheckingBackend(false);
+      setIsSoloMode(false);
+      setSoloModeSavedActive(false);
+      setRoom(finalRoom);
       setParticipantId(res.participant.id);
       setToken(res.token);
-      syncRoomCodeToUrl(res.room.code);
+      syncRoomCodeToUrl(finalRoom.code);
       setLobbyOpen(false);
-      showToast('Conectado à sala!', 'success');
+      showToast(enteredAsHost ? 'Conectado à sala como Host!' : 'Conectado à sala!', 'success');
+    },
+    [http, showToast]
+  );
+
+  const hasSavedRoomSession = useCallback((code: string): boolean => {
+    const sanitized = sanitizeRoomCode(code);
+    return Boolean(sanitized && readStoredSession(sanitized));
+  }, []);
+
+  const reenterSavedRoom = useCallback(
+    async (code: string): Promise<boolean> => {
+      const sanitized = sanitizeRoomCode(code);
+      if (!sanitized) return false;
+      const saved = readStoredSession(sanitized);
+      if (!saved) return false;
+      try {
+        const snap = await http.getRoom(saved.roomCode, saved.token);
+        setBackendReachable(true);
+        setCheckingBackend(false);
+        setIsSoloMode(false);
+        setSoloModeSavedActive(false);
+        saveStoredSession(saved);
+        setRoom(snap.room);
+        setParticipantId(saved.participantId);
+        setToken(saved.token);
+        setClockOffsetMs(snap.serverTime - Date.now());
+        syncRoomCodeToUrl(snap.room.code);
+        setLobbyOpen(false);
+        const meNow = snap.room.participants.find((p) => p.id === saved.participantId);
+        showToast(meNow?.isHost ? 'Reconectado como Host!' : 'Reconectado à sala!', 'success');
+        return true;
+      } catch {
+        return false;
+      }
     },
     [http, showToast]
   );
@@ -1785,6 +1836,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     retryBackendCheck,
     createRoom,
     joinRoom,
+    hasSavedRoomSession,
+    reenterSavedRoom,
     enterSoloMode,
     hostAuth,
     hostLeave,

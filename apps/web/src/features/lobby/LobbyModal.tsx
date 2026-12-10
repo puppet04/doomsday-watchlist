@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Dices, RefreshCw, Sparkles } from 'lucide-react';
 import { generateRoomCode, sanitizeRoomCode } from '@doomsday/shared';
+import { ApiClientError } from '../../api/httpClient';
 import { useRoom } from '../../store/RoomContext';
 import { Modal } from '../../components/ui/Modal';
 
@@ -19,6 +20,8 @@ export function LobbyModal() {
     retryBackendCheck,
     createRoom,
     joinRoom,
+    hasSavedRoomSession,
+    reenterSavedRoom,
     enterSoloMode,
     room,
   } = useRoom();
@@ -29,6 +32,7 @@ export function LobbyModal() {
   const [hostPin, setHostPin] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [existingConflictCode, setExistingConflictCode] = useState<string | null>(null);
 
   useEffect(() => {
     if (!lobbyOpen) return;
@@ -37,13 +41,42 @@ export function LobbyModal() {
       setRoomCode(lobbyPrefillCode);
     }
     setError(null);
+    setExistingConflictCode(null);
   }, [lobbyInitialTab, lobbyOpen, lobbyPrefillCode]);
 
   if (!lobbyOpen) return null;
 
+  const handleEnterConflictAsHost = async () => {
+    if (!existingConflictCode) return;
+    setError(null);
+    const trimmedNick = nickname.trim();
+    if (!trimmedNick) {
+      setError('Digite seu apelido na call.');
+      return;
+    }
+    const trimmedPin = hostPin.trim();
+    if (trimmedPin.length > 0 && !/^\d{4,6}$/.test(trimmedPin)) {
+      setError('O PIN do Host deve ter 4 a 6 dígitos numéricos.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await joinRoom({
+        code: existingConflictCode,
+        nickname: trimmedNick,
+        ...(trimmedPin ? { hostPin: trimmedPin } : {}),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao entrar na sala.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setExistingConflictCode(null);
 
     const trimmedNick = nickname.trim();
     if (!trimmedNick) {
@@ -56,15 +89,18 @@ export function LobbyModal() {
         setError('O PIN do Host deve ter 4 a 6 dígitos numéricos.');
         return;
       }
+      const sanitized = sanitizeRoomCode(roomCode);
       setSubmitting(true);
       try {
-        const sanitized = sanitizeRoomCode(roomCode);
         await createRoom({
           ...(sanitized ? { code: sanitized } : {}),
           nickname: trimmedNick,
           hostPin: hostPin.trim(),
         });
       } catch (err) {
+        if (err instanceof ApiClientError && err.code === 'ROOM_ALREADY_EXISTS' && sanitized) {
+          setExistingConflictCode(sanitized);
+        }
         setError(err instanceof Error ? err.message : 'Erro ao criar sala.');
       } finally {
         setSubmitting(false);
@@ -77,9 +113,18 @@ export function LobbyModal() {
       setError('Informe o código da sala (ex: DOOM-616).');
       return;
     }
+    const trimmedPin = hostPin.trim();
+    if (trimmedPin.length > 0 && !/^\d{4,6}$/.test(trimmedPin)) {
+      setError('O PIN do Host deve ter 4 a 6 dígitos numéricos (ou deixe vazio para convidado).');
+      return;
+    }
     setSubmitting(true);
     try {
-      await joinRoom({ code: sanitized, nickname: trimmedNick });
+      await joinRoom({
+        code: sanitized,
+        nickname: trimmedNick,
+        ...(trimmedPin ? { hostPin: trimmedPin } : {}),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao entrar na sala.');
     } finally {
@@ -136,6 +181,7 @@ export function LobbyModal() {
           onClick={() => {
             setTab('create');
             setError(null);
+            setExistingConflictCode(null);
           }}
           className={`py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
             tab === 'create'
@@ -152,6 +198,7 @@ export function LobbyModal() {
           onClick={() => {
             setTab('join');
             setError(null);
+            setExistingConflictCode(null);
           }}
           className={`py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition cursor-pointer ${
             tab === 'join'
@@ -195,14 +242,20 @@ export function LobbyModal() {
               type="text"
               maxLength={16}
               value={roomCode}
-              onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+              onChange={(e) => {
+                setRoomCode(e.target.value.toUpperCase());
+                setExistingConflictCode(null);
+              }}
               placeholder="Ex: DOOM-616"
               className="flex-1 min-w-0 px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-emerald-300 font-display tracking-widest uppercase text-base placeholder-slate-500"
             />
             {tab === 'create' && (
               <button
                 type="button"
-                onClick={() => setRoomCode(generateRoomCode())}
+                onClick={() => {
+                  setRoomCode(generateRoomCode());
+                  setExistingConflictCode(null);
+                }}
                 title="Gerar código aleatório"
                 className="inline-flex items-center gap-1.5 px-3 py-3 rounded-xl bg-obsidian-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer shrink-0"
               >
@@ -213,34 +266,53 @@ export function LobbyModal() {
           </div>
         </div>
 
-        {tab === 'create' && (
-          <div>
-            <label
-              htmlFor="lobby-pin"
-              className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
-            >
-              PIN do Host (4 a 6 dígitos)
-            </label>
-            <input
-              id="lobby-pin"
-              type="password"
-              inputMode="numeric"
-              maxLength={6}
-              value={hostPin}
-              onChange={(e) => setHostPin(e.target.value)}
-              placeholder="Ex: 2026"
-              className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white tracking-[0.3em] text-sm placeholder-slate-500"
-            />
-            <p className="text-[11px] text-slate-500 mt-1">
-              Validado com segurança no servidor para controlar votações, sessão de play e progresso.
-            </p>
-          </div>
-        )}
+        <div>
+          <label
+            htmlFor="lobby-pin"
+            className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+          >
+            {tab === 'create' ? (
+              'PIN do Host (4 a 6 dígitos)'
+            ) : (
+              <>
+                PIN do Host <span className="text-slate-500">(opcional)</span>
+              </>
+            )}
+          </label>
+          <input
+            id="lobby-pin"
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={hostPin}
+            onChange={(e) => setHostPin(e.target.value)}
+            placeholder={tab === 'create' ? 'Ex: 2026' : 'Só se você for o Host'}
+            className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white tracking-[0.3em] text-sm placeholder-slate-500 placeholder:tracking-normal"
+          />
+          <p className="text-[11px] text-slate-500 mt-1">
+            {tab === 'create'
+              ? 'Validado com segurança no servidor para controlar votações, sessão de play e progresso.'
+              : 'Deixe em branco para entrar como convidado ou digite o PIN para entrar como Host.'}
+          </p>
+        </div>
 
         {error && (
-          <p role="alert" className="text-xs text-red-400 font-medium bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
-            {error}
-          </p>
+          <div
+            role="alert"
+            className="text-xs text-red-400 font-medium bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2 space-y-2"
+          >
+            <p>{error}</p>
+            {tab === 'create' && existingConflictCode && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleEnterConflictAsHost()}
+                className="w-full py-2 px-3 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
+              >
+                Entrar na sala {existingConflictCode} como Host
+              </button>
+            )}
+          </div>
         )}
 
         <button
@@ -284,23 +356,42 @@ export function LobbyModal() {
             <div className="max-h-40 overflow-y-auto space-y-1.5 pr-0.5">
               {availableRooms.map((item) => {
                 const isSelected = sanitizeRoomCode(roomCode) === item.code;
+                const hasSaved = hasSavedRoomSession(item.code);
                 return (
                   <button
                     key={item.code}
                     type="button"
-                    onClick={() => {
-                      setRoomCode(item.code);
+                    disabled={submitting}
+                    onClick={async () => {
                       setError(null);
+                      setExistingConflictCode(null);
+                      if (hasSaved) {
+                        setSubmitting(true);
+                        try {
+                          const ok = await reenterSavedRoom(item.code);
+                          if (ok) return;
+                        } finally {
+                          setSubmitting(false);
+                        }
+                      }
+                      setRoomCode(item.code);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition cursor-pointer disabled:opacity-60 ${
                       isSelected
                         ? 'bg-emerald-500/15 border-emerald-400/60'
                         : 'bg-obsidian-950/90 hover:bg-slate-800/70 border-slate-800'
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="font-display text-sm font-bold tracking-wider text-emerald-300 truncate">
-                        {item.code}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-display text-sm font-bold tracking-wider text-emerald-300 truncate">
+                          {item.code}
+                        </span>
+                        {hasSaved && (
+                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
+                            Reentrar
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-400 truncate">
                         {item.watchedCount}/{item.totalMovies} vistos
