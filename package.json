@@ -1,0 +1,28 @@
+{
+  "name": "doomsday-watchlist",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run build -w @doomsday/shared && concurrently -n shared,server,web -c cyan,green,magenta \"npm run dev -w @doomsday/shared\" \"npm run dev -w @doomsday/server\" \"npm run dev -w @doomsday/web\"",
+    "build": "npm run build -w @doomsday/shared && npm run build -w @doomsday/server && npm run build -w @doomsday/web",
+    "start": "node apps/server/dist/index.js",
+    "test": "npm run build -w @doomsday/shared && npm run test -w @doomsday/shared && npm run test -w @doomsday/server && npm run test -w @doomsday/web",
+    "typecheck": "npm run build -w @doomsday/shared && npm run typecheck -w @doomsday/shared && npm run typecheck -w @doomsday/server && npm run typecheck -w @doomsday/web",
+    "tunnel": "node scripts/tunnel.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "concurrently": "^10.1.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

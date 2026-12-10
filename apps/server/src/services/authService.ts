@@ -1,0 +1,115 @@
+import crypto from 'node:crypto';
+import { HOST_PIN_RATE_LIMIT } from '@doomsday/shared';
+import { AppError } from '../errors.js';
+
+export interface SessionTokenPayload {
+  participantId: string;
+  roomCode: string;
+  iat: number;
+}
+
+export function hashHostPin(pin: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(pin, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyHostPin(pin: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = crypto.scryptSync(pin, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function toBase64Url(input: Buffer | string): string {
+  return Buffer.from(input).toString('base64url');
+}
+
+export function signSessionToken(payload: SessionTokenPayload, secret: string): string {
+  const body = toBase64Url(JSON.stringify(payload));
+  const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifySessionToken(token: string, secret: string): SessionTokenPayload | null {
+  if (typeof token !== 'string' || token.trim().length === 0) {
+    return null;
+  }
+  const parts = token.split('.');
+  if (parts.length !== 2) {
+    return null;
+  }
+  const [body, sig] = parts;
+  if (!body || !sig) {
+    return null;
+  }
+
+  try {
+    const expectedSig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    const providedBuf = Buffer.from(sig, 'utf8');
+    if (expectedBuf.length !== providedBuf.length) {
+      return null;
+    }
+    if (!crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+      return null;
+    }
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<SessionTokenPayload>;
+    if (
+      typeof parsed.participantId !== 'string' ||
+      parsed.participantId.length === 0 ||
+      typeof parsed.roomCode !== 'string' ||
+      parsed.roomCode.length === 0 ||
+      typeof parsed.iat !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      participantId: parsed.participantId,
+      roomCode: parsed.roomCode,
+      iat: parsed.iat,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export class PinRateLimiter {
+  private readonly buckets = new Map<string, number[]>();
+
+  private prune(key: string, now: number): number[] {
+    const windowStart = now - HOST_PIN_RATE_LIMIT.windowMs;
+    const list = (this.buckets.get(key) ?? []).filter((ts) => ts > windowStart);
+    if (list.length === 0) {
+      this.buckets.delete(key);
+    } else {
+      this.buckets.set(key, list);
+    }
+    return list;
+  }
+
+  assertAllowed(key: string, now: number = Date.now()): void {
+    const attempts = this.prune(key, now);
+    if (attempts.length >= HOST_PIN_RATE_LIMIT.maxAttempts) {
+      throw new AppError('RATE_LIMITED');
+    }
+  }
+
+  recordFailure(key: string, now: number = Date.now()): void {
+    const attempts = this.prune(key, now);
+    attempts.push(now);
+    this.buckets.set(key, attempts);
+  }
+
+  clear(key: string): void {
+    this.buckets.delete(key);
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "doomsday-watchlist-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated opaque-box E2E test suite for Doomsday Watchlist (Tiers 1-4)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "list": "playwright test --list",
+    "test": "playwright test",
+    "test:tier1": "playwright test --project=tier1",
+    "test:tier2": "playwright test --project=tier2",
+    "test:tier3": "playwright test --project=tier3",
+    "test:tier4": "playwright test --project=tier4"
+  },
+  "devDependencies": {
+    "@playwright/test": "~1.65.2",
+    "@types/node": "^22.20.7",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.9.3",
+    "ws": "^8.23.1"
+  }
+}

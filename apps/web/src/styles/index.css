@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Oswald", ui-sans-serif, system-ui, sans-serif;
+
+  --color-obsidian-950: #050706;
+  --color-obsidian-900: #0a0e0c;
+  --color-obsidian-800: #101714;
+  --color-obsidian-700: #18221d;
+
+  --color-doom-400: #00e676;
+  --color-doom-500: #10b981;
+  --color-doom-600: #059669;
+  --color-doom-900: #064e3b;
+}
+
+@layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    background-color: #050706;
+    color: #f1f5f9;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-image:
+      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16, 185, 129, 0.16), transparent 70%),
+      radial-gradient(ellipse 50% 35% at 95% 5%, rgba(0, 230, 118, 0.08), transparent 60%);
+    background-attachment: fixed;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #050706;
+}
+::-webkit-scrollbar-thumb {
+  background: #1e2a25;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #10b981;
+}
+
+.glass-panel {
+  background: rgba(16, 23, 20, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.poster-frame {
+  aspect-ratio: 2 / 3;
+  position: relative;
+  overflow: hidden;
+}
+
+.poster-grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 0);
+  background-size: 16px 16px;
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+.card-doom {
+  transition:
+    transform 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
+}
+.card-doom:hover {
+  transform: translateY(-4px);
+  border-color: rgba(16, 185, 129, 0.45);
+  box-shadow: 0 18px 40px -16px rgba(16, 185, 129, 0.25);
+}
+
+@keyframes pulseDoom {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 230, 118, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(0, 230, 118, 0);
+  }
+}
+
+.pulse-doom {
+  animation: pulseDoom 2.2s infinite;
+}
+
+@keyframes floatReaction {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.75);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1.08);
+  }
+  80% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-140px) scale(1);
+  }
+}
+
+.reaction-float {
+  animation: floatReaction 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-doom,
+  .reaction-float,
+  .card-doom {
+    animation: none !important;
+    transition: none !important;
+  }
+}

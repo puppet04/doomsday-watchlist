@@ -5,6 +5,17 @@ Thumbs.db
 node_modules/
 .env
 .env.*
+!.env.example
 dist/
 build/
 *.log
+.agents/
+data/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+*.db-*
+coverage/
+playwright-report/
+test-results/

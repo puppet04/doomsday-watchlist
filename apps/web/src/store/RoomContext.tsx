@@ -1,0 +1,1753 @@
+import confetti from 'canvas-confetti';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  computeMarathonStats,
+  sanitizeRoomCode,
+  type CustomMovieInput,
+  type HealthResponse,
+  type LokiMode,
+  type Participant,
+  type PodiumResponse,
+  type ReactionEmoji,
+  type Review,
+  type RoomBackupPayload,
+  type RoomSnapshot,
+  type TmdbSearchResult,
+  type UpdateSettingsRequest,
+  type WsServerEvent,
+} from '@doomsday/shared';
+import {
+  resolveBackendConfig,
+  saveCustomApiUrl,
+  type BackendEndpointConfig,
+} from '../api/config';
+import { ApiClientError, HttpClient } from '../api/httpClient';
+import {
+  addSoloCustomMovie,
+  computeSoloPodium,
+  createInitialSoloSnapshot,
+  exportSoloBackup,
+  getSoloMe,
+  isSoloModeSavedActive,
+  loadSoloSnapshot,
+  recomputeSoloVoting,
+  saveSoloSnapshot,
+  setSoloLoki,
+  setSoloModeSavedActive,
+} from '../api/soloStore';
+import { RoomWsClient, type WsConnectionStatus } from '../api/wsClient';
+
+const SESSION_PREFIX = 'doomsday_session_v1:';
+const LAST_ROOM_KEY = 'doomsday_last_room_v1';
+
+interface StoredSession {
+  roomCode: string;
+  token: string;
+  participantId: string;
+  nickname: string;
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  tone: 'info' | 'success' | 'warning' | 'error';
+}
+
+export interface FloatingReactionItem {
+  id: string;
+  emoji: ReactionEmoji | string;
+  byName: string;
+  xPercent: number;
+}
+
+export interface PauseRequestNotice {
+  byName: string;
+  reason?: string;
+  at: number;
+}
+
+export interface TiebreakAnimationState {
+  candidates: string[];
+  winnerMovieId: string;
+  activeMovieId: string;
+  settled: boolean;
+}
+
+function readStoredSession(roomCode: string): StoredSession | null {
+  try {
+    const raw = localStorage.getItem(`${SESSION_PREFIX}${roomCode}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSession>;
+    if (
+      typeof parsed.roomCode === 'string' &&
+      typeof parsed.token === 'string' &&
+      typeof parsed.participantId === 'string'
+    ) {
+      return parsed as StoredSession;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function saveStoredSession(session: StoredSession): void {
+  try {
+    localStorage.setItem(`${SESSION_PREFIX}${session.roomCode}`, JSON.stringify(session));
+    localStorage.setItem(LAST_ROOM_KEY, session.roomCode);
+  } catch {
+    // ignore
+  }
+}
+
+function clearLastRoom(): void {
+  try {
+    localStorage.removeItem(LAST_ROOM_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function getRoomCodeFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const params = new URLSearchParams(window.location.search);
+  const paramCode = params.get('sala') ?? params.get('room') ?? '';
+  if (paramCode) return sanitizeRoomCode(paramCode);
+  const hashCode = window.location.hash.replace(/^#/, '');
+  return sanitizeRoomCode(hashCode);
+}
+
+function syncRoomCodeToUrl(roomCode: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('sala', roomCode);
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // ignore
+  }
+}
+
+function triggerConfetti(isBig = false): void {
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    void confetti({
+      particleCount: isBig ? 90 : 45,
+      spread: isBig ? 85 : 65,
+      origin: { y: 0.65 },
+      colors: ['#00e676', '#10b981', '#facc15', '#ffffff'],
+    });
+  } catch {
+    // ignore in headless/jsdom
+  }
+}
+
+interface RoomContextValue {
+  bootstrapping: boolean;
+  endpointConfig: BackendEndpointConfig;
+  health: HealthResponse | null;
+  backendReachable: boolean;
+  isSoloMode: boolean;
+  room: RoomSnapshot | null;
+  me: Participant | null;
+  token: string | null;
+  wsStatus: WsConnectionStatus;
+  clockOffsetMs: number;
+  toasts: ToastItem[];
+  floatingReactions: FloatingReactionItem[];
+  reactionsMuted: boolean;
+  setReactionsMuted: (muted: boolean) => void;
+  pauseRequestNotice: PauseRequestNotice | null;
+  dismissPauseRequest: () => void;
+  tiebreakAnimation: TiebreakAnimationState | null;
+  lobbyOpen: boolean;
+  lobbyCancelable: boolean;
+  lobbyInitialTab: 'create' | 'join';
+  lobbyPrefillCode: string;
+  openSwitchRoomModal: () => void;
+  closeLobbyModal: () => void;
+  viewMode: 'grid' | 'slides';
+  setViewMode: (mode: 'grid' | 'slides') => void;
+  slideIndex: number;
+  setSlideIndex: (index: number) => void;
+  jumpToMovieSlide: (movieId: string) => void;
+  followingSpotlight: boolean;
+  setFollowingSpotlight: (follow: boolean) => void;
+  activeReviewMovieId: string | null;
+  setActiveReviewMovieId: (movieId: string | null) => void;
+  showToast: (message: string, tone?: ToastItem['tone']) => void;
+  updateBackendApiUrl: (url: string) => Promise<boolean>;
+  createRoom: (input: {
+    code?: string;
+    nickname: string;
+    hostPin: string;
+  }) => Promise<void>;
+  joinRoom: (input: { code: string; nickname: string }) => Promise<void>;
+  enterSoloMode: (nickname?: string) => void;
+  hostAuth: (pin: string) => Promise<void>;
+  hostLeave: () => Promise<void>;
+  updateSettings: (patch: UpdateSettingsRequest) => Promise<void>;
+  toggleWatched: (movieId: string, watched: boolean) => Promise<void>;
+  toggleSeenBefore: (movieId: string, seen: boolean) => Promise<void>;
+  updateLoki: (patch: {
+    mode?: LokiMode;
+    episodeToggle?: { id: string; watched: boolean };
+  }) => Promise<void>;
+  addCustomMovie: (input: CustomMovieInput) => Promise<void>;
+  deleteMovie: (movieId: string) => Promise<void>;
+  searchTmdb: (query: string) => Promise<TmdbSearchResult[]>;
+  openVoting: (opts: { blind?: boolean; resetExistingVotes?: boolean }) => Promise<void>;
+  revealVoting: () => Promise<void>;
+  tiebreakVoting: (
+    input: { mode: 'random' } | { mode: 'manual'; movieId: string }
+  ) => Promise<void>;
+  resetVoting: () => Promise<void>;
+  castVote: (movieId: string) => Promise<void>;
+  removeVote: () => Promise<void>;
+  startWatchSession: (movieId: string) => Promise<void>;
+  setWatchReady: (ready: boolean) => Promise<void>;
+  startWatchCountdown: (seconds?: 3 | 5) => Promise<void>;
+  controlWatchPlayback: (input: {
+    action: 'play' | 'pause' | 'seek';
+    positionSec?: number;
+    reason?: string;
+  }) => Promise<void>;
+  finishWatchSession: (opts: {
+    markWatched?: boolean;
+    promptReviews?: boolean;
+  }) => Promise<void>;
+  sendPauseRequest: (reason?: string) => void;
+  sendReaction: (emoji: ReactionEmoji) => void;
+  updateSpotlight: (active: boolean, movieId?: string) => Promise<void>;
+  upsertReview: (
+    movieId: string,
+    input: { stars: number; comment?: string; hasSpoilers?: boolean }
+  ) => Promise<void>;
+  deleteReview: (movieId: string) => Promise<void>;
+  fetchPodium: () => Promise<PodiumResponse>;
+  exportBackup: () => Promise<RoomBackupPayload>;
+  importBackup: (backup: unknown) => Promise<void>;
+}
+
+const RoomContext = createContext<RoomContextValue | null>(null);
+
+export function useRoom(): RoomContextValue {
+  const ctx = useContext(RoomContext);
+  if (!ctx) {
+    throw new Error('useRoom must be used inside RoomProvider');
+  }
+  return ctx;
+}
+
+export function RoomProvider({ children }: { children: ReactNode }) {
+  const [endpointConfig, setEndpointConfig] = useState<BackendEndpointConfig>(() =>
+    resolveBackendConfig()
+  );
+  const http = useMemo(() => new HttpClient(endpointConfig.apiBaseUrl), [endpointConfig.apiBaseUrl]);
+
+  const [bootstrapping, setBootstrapping] = useState<boolean>(() => {
+    const urlCode = getRoomCodeFromUrl();
+    if (urlCode && readStoredSession(urlCode)) return true;
+    try {
+      const last = localStorage.getItem(LAST_ROOM_KEY) ?? '';
+      if (last && readStoredSession(last)) return true;
+    } catch {
+      // ignore
+    }
+    return isSoloModeSavedActive();
+  });
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [backendReachable, setBackendReachable] = useState(false);
+  const [isSoloMode, setIsSoloMode] = useState(false);
+  const [room, setRoom] = useState<RoomSnapshot | null>(null);
+  const [participantId, setParticipantId] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [floatingReactions, setFloatingReactions] = useState<FloatingReactionItem[]>([]);
+  const [reactionsMuted, setReactionsMuted] = useState(false);
+  const [pauseRequestNotice, setPauseRequestNotice] = useState<PauseRequestNotice | null>(null);
+  const [tiebreakAnimation, setTiebreakAnimation] = useState<TiebreakAnimationState | null>(null);
+
+  const [lobbyOpen, setLobbyOpen] = useState(!bootstrapping);
+  const [lobbyCancelable, setLobbyCancelable] = useState(false);
+  const [lobbyInitialTab, setLobbyInitialTab] = useState<'create' | 'join'>(() =>
+    getRoomCodeFromUrl() ? 'join' : 'create'
+  );
+  const [lobbyPrefillCode, setLobbyPrefillCode] = useState(() => getRoomCodeFromUrl());
+
+  const [viewMode, setViewMode] = useState<'grid' | 'slides'>('grid');
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [followingSpotlight, setFollowingSpotlight] = useState(true);
+  const [activeReviewMovieId, setActiveReviewMovieId] = useState<string | null>(null);
+
+  const wsRef = useRef<RoomWsClient | null>(null);
+  const reactionsMutedRef = useRef(reactionsMuted);
+  reactionsMutedRef.current = reactionsMuted;
+  const followingSpotlightRef = useRef(followingSpotlight);
+  followingSpotlightRef.current = followingSpotlight;
+  const participantIdRef = useRef(participantId);
+  participantIdRef.current = participantId;
+  const roomRef = useRef(room);
+  roomRef.current = room;
+  const prevCompleteRef = useRef(false);
+  const spotlightQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const spotlightSeqRef = useRef(0);
+
+  const me = useMemo(() => {
+    if (!room || !participantId) return null;
+    return room.participants.find((p) => p.id === participantId) ?? null;
+  }, [room, participantId]);
+
+  const showToast = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  const dismissPauseRequest = useCallback(() => {
+    setPauseRequestNotice(null);
+  }, []);
+
+  const spawnFloatingReaction = useCallback(
+    (emoji: string, byName: string, id: string) => {
+      if (reactionsMutedRef.current) return;
+      const xPercent = 12 + Math.floor(Math.random() * 76);
+      setFloatingReactions((prev) => [...prev.slice(-18), { id, emoji, byName, xPercent }]);
+      window.setTimeout(() => {
+        setFloatingReactions((prev) => prev.filter((r) => r.id !== id));
+      }, 2500);
+    },
+    []
+  );
+
+  const runTiebreakAnimation = useCallback(
+    (candidates: string[], winnerMovieId: string) => {
+      if (candidates.length === 0) return;
+      let step = 0;
+      const totalSteps = 14;
+      setTiebreakAnimation({
+        candidates,
+        winnerMovieId,
+        activeMovieId: candidates[0]!,
+        settled: false,
+      });
+
+      const timer = window.setInterval(() => {
+        step += 1;
+        if (step >= totalSteps) {
+          window.clearInterval(timer);
+          setTiebreakAnimation({
+            candidates,
+            winnerMovieId,
+            activeMovieId: winnerMovieId,
+            settled: true,
+          });
+          triggerConfetti(false);
+          window.setTimeout(() => setTiebreakAnimation(null), 2600);
+          return;
+        }
+        setTiebreakAnimation({
+          candidates,
+          winnerMovieId,
+          activeMovieId: candidates[step % candidates.length]!,
+          settled: false,
+        });
+      }, 150);
+    },
+    []
+  );
+
+  const jumpToMovieSlide = useCallback((movieId: string) => {
+    const current = roomRef.current;
+    if (!current) return;
+    const idx = current.movies.findIndex((m) => m.id === movieId);
+    if (idx >= 0) {
+      setSlideIndex(idx);
+      setViewMode('slides');
+    }
+  }, []);
+
+  // Celebrate 100% completion
+  useEffect(() => {
+    if (!room) {
+      prevCompleteRef.current = false;
+      return;
+    }
+    const stats = computeMarathonStats(
+      room.movies,
+      room.watched,
+      room.lokiMode,
+      room.lokiEpisodes
+    );
+    if (stats.isComplete && !prevCompleteRef.current) {
+      triggerConfetti(true);
+    }
+    prevCompleteRef.current = stats.isComplete;
+  }, [room]);
+
+  // Apply Spotlight automatically for following guests
+  useEffect(() => {
+    if (!room || !room.spotlight.active || !room.spotlight.movieId) return;
+    const currentMe = room.participants.find((p) => p.id === participantId);
+    if (currentMe?.isHost) return;
+    if (!followingSpotlight) return;
+
+    const idx = room.movies.findIndex((m) => m.id === room.spotlight.movieId);
+    if (idx >= 0) {
+      setSlideIndex(idx);
+      setViewMode('slides');
+    }
+  }, [room, participantId, followingSpotlight]);
+
+  const resyncRoom = useCallback(
+    async (roomCode: string, authToken: string) => {
+      try {
+        const res = await http.getRoom(roomCode, authToken);
+        setRoom(res.room);
+      } catch {
+        // ignore transient resync error
+      }
+    },
+    [http]
+  );
+
+  const handleWsEvent = useCallback(
+    (event: WsServerEvent) => {
+      switch (event.type) {
+        case 'room:snapshot': {
+          setClockOffsetMs(event.payload.serverTime - Date.now());
+          setRoom(event.payload.room);
+          return;
+        }
+        case 'time:pong': {
+          const rtt = Date.now() - event.payload.clientSentAt;
+          const approxServerNow = event.payload.serverTime + rtt / 2;
+          setClockOffsetMs(approxServerNow - Date.now());
+          return;
+        }
+        case 'presence:updated': {
+          setRoom((prev) =>
+            prev ? { ...prev, participants: event.payload.participants } : prev
+          );
+          return;
+        }
+        case 'settings:updated': {
+          const current = roomRef.current;
+          if (current && event.payload.version > current.version + 1 && token) {
+            void resyncRoom(current.code, token);
+          }
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  version: Math.max(prev.version, event.payload.version),
+                  settings: event.payload.settings,
+                }
+              : prev
+          );
+          return;
+        }
+        case 'movies:updated': {
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  version: Math.max(prev.version, event.payload.version),
+                  movies: event.payload.movies,
+                }
+              : prev
+          );
+          return;
+        }
+        case 'progress:updated': {
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  version: Math.max(prev.version, event.payload.version),
+                  watched: event.payload.watched,
+                  lokiMode: event.payload.lokiMode,
+                  lokiEpisodes: event.payload.lokiEpisodes,
+                  seenBefore: event.payload.seenBefore,
+                }
+              : prev
+          );
+          return;
+        }
+        case 'voting:updated': {
+          setRoom((prev) => {
+            if (!prev) return prev;
+            if (
+              prev.voting.status !== 'revealed' &&
+              event.payload.voting.status === 'revealed' &&
+              event.payload.voting.winnerMovieId
+            ) {
+              triggerConfetti(false);
+            }
+            return {
+              ...prev,
+              version: Math.max(prev.version, event.payload.version),
+              voting: event.payload.voting,
+            };
+          });
+          return;
+        }
+        case 'voting:tiebreak_draw': {
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  version: Math.max(prev.version, event.payload.version),
+                  voting: event.payload.voting,
+                }
+              : prev
+          );
+          runTiebreakAnimation(event.payload.candidates, event.payload.winnerMovieId);
+          return;
+        }
+        case 'watch_session:updated': {
+          setClockOffsetMs(event.payload.serverTime - Date.now());
+          if (!event.payload.watchSession) {
+            setPauseRequestNotice(null);
+          }
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  version: Math.max(prev.version, event.payload.version),
+                  watchSession: event.payload.watchSession,
+                }
+              : prev
+          );
+          return;
+        }
+        case 'watch_session:pause_requested': {
+          setPauseRequestNotice({
+            byName: event.payload.byName,
+            reason: event.payload.reason,
+            at: event.payload.at,
+          });
+          showToast(
+            event.payload.reason
+              ? `${event.payload.byName} pediu pausa: ${event.payload.reason}`
+              : `${event.payload.byName} pediu uma pausa!`,
+            'warning'
+          );
+          return;
+        }
+        case 'spotlight:updated': {
+          setRoom((prev) => {
+            if (!prev) return prev;
+            if (event.payload.version < prev.version) return prev;
+            return {
+              ...prev,
+              version: Math.max(prev.version, event.payload.version),
+              spotlight: event.payload.spotlight,
+            };
+          });
+          return;
+        }
+        case 'review:updated': {
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  version: Math.max(prev.version, event.payload.version),
+                  reviews: {
+                    ...prev.reviews,
+                    [event.payload.movieId]: event.payload.reviews,
+                  },
+                }
+              : prev
+          );
+          return;
+        }
+        case 'review:prompt': {
+          setActiveReviewMovieId(event.payload.movieId);
+          showToast(`Hora de avaliar: ${event.payload.movieTitle}!`, 'info');
+          return;
+        }
+        case 'reaction:burst': {
+          spawnFloatingReaction(
+            event.payload.emoji,
+            event.payload.byName,
+            event.payload.id
+          );
+          return;
+        }
+        case 'activity:appended': {
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  activity: [event.payload.event, ...prev.activity].slice(0, 50),
+                }
+              : prev
+          );
+          return;
+        }
+        case 'error': {
+          showToast(event.payload.message, 'error');
+          return;
+        }
+      }
+    },
+    [resyncRoom, runTiebreakAnimation, showToast, spawnFloatingReaction, token]
+  );
+
+  // Manage WebSocket lifecycle for active online room
+  useEffect(() => {
+    if (isSoloMode || !room?.code || !token || !endpointConfig.wsUrl) {
+      wsRef.current?.disconnect();
+      wsRef.current = null;
+      return;
+    }
+
+    const client = new RoomWsClient(endpointConfig.wsUrl, room.code, token, {
+      onStatusChange: setWsStatus,
+      onEvent: handleWsEvent,
+      onAuthRejected: () => {
+        showToast('Sessão expirada ou inválida. Entre na sala novamente.', 'error');
+        setLobbyPrefillCode(room.code);
+        setLobbyInitialTab('join');
+        setLobbyCancelable(false);
+        setLobbyOpen(true);
+      },
+    });
+    wsRef.current = client;
+    client.connect();
+
+    return () => {
+      client.disconnect();
+      if (wsRef.current === client) {
+        wsRef.current = null;
+      }
+    };
+  }, [endpointConfig.wsUrl, handleWsEvent, isSoloMode, room?.code, showToast, token]);
+
+  // Initial bootstrap: probe health & restore saved room or Solo mode without flashing Lobby
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrap(): Promise<void> {
+      const urlCode = getRoomCodeFromUrl();
+      let reachable = false;
+      let probedHealth: HealthResponse | null = null;
+
+      if (!endpointConfig.isStaticWithoutBackend) {
+        try {
+          probedHealth = await http.getHealth(3_500);
+          reachable = probedHealth.status === 'ok';
+        } catch {
+          reachable = false;
+        }
+      }
+
+      if (cancelled) return;
+      setHealth(probedHealth);
+      setBackendReachable(reachable);
+
+      if (reachable) {
+        const candidateCode =
+          urlCode ||
+          (() => {
+            try {
+              return localStorage.getItem(LAST_ROOM_KEY) ?? '';
+            } catch {
+              return '';
+            }
+          })();
+
+        if (candidateCode) {
+          const saved = readStoredSession(candidateCode);
+          if (saved) {
+            try {
+              const snap = await http.getRoom(candidateCode, saved.token);
+              if (!cancelled) {
+                setIsSoloMode(false);
+                setSoloModeSavedActive(false);
+                setRoom(snap.room);
+                setParticipantId(saved.participantId);
+                setToken(saved.token);
+                setClockOffsetMs(snap.serverTime - Date.now());
+                syncRoomCodeToUrl(snap.room.code);
+                setLobbyOpen(false);
+                setBootstrapping(false);
+                return;
+              }
+            } catch {
+              if (!urlCode) {
+                clearLastRoom();
+              }
+            }
+          }
+        }
+
+        if (!cancelled) {
+          setLobbyPrefillCode(urlCode);
+          setLobbyInitialTab(urlCode ? 'join' : 'create');
+          setLobbyCancelable(false);
+          setLobbyOpen(true);
+          setBootstrapping(false);
+        }
+        return;
+      }
+
+      // Backend unreachable / static without backend
+      if (isSoloModeSavedActive()) {
+        const solo = loadSoloSnapshot();
+        if (!cancelled) {
+          setIsSoloMode(true);
+          setRoom(solo);
+          setParticipantId(getSoloMe(solo).id);
+          setToken(null);
+          setLobbyOpen(false);
+          setBootstrapping(false);
+          return;
+        }
+      }
+
+      if (!cancelled) {
+        setLobbyPrefillCode(urlCode);
+        setLobbyInitialTab(urlCode ? 'join' : 'create');
+        setLobbyCancelable(false);
+        setLobbyOpen(true);
+        setBootstrapping(false);
+      }
+    }
+
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [endpointConfig.isStaticWithoutBackend, http]);
+
+  const updateBackendApiUrl = useCallback(
+    async (rawUrl: string): Promise<boolean> => {
+      saveCustomApiUrl(rawUrl);
+      const next = resolveBackendConfig();
+      setEndpointConfig(next);
+      if (!next.isStaticWithoutBackend) {
+        try {
+          const probe = new HttpClient(next.apiBaseUrl);
+          const h = await probe.getHealth(3_500);
+          setHealth(h);
+          setBackendReachable(true);
+          showToast('Servidor conectado!', 'success');
+          return true;
+        } catch {
+          setHealth(null);
+          setBackendReachable(false);
+          showToast('Não foi possível conectar nesse endereço.', 'error');
+          return false;
+        }
+      }
+      return false;
+    },
+    [showToast]
+  );
+
+  const createRoom = useCallback(
+    async (input: { code?: string; nickname: string; hostPin: string }) => {
+      const res = await http.createRoom({
+        ...(input.code ? { code: sanitizeRoomCode(input.code) } : {}),
+        nickname: input.nickname.trim(),
+        hostPin: input.hostPin.trim(),
+      });
+      setIsSoloMode(false);
+      setSoloModeSavedActive(false);
+      saveStoredSession({
+        roomCode: res.room.code,
+        token: res.token,
+        participantId: res.participant.id,
+        nickname: res.participant.nickname,
+      });
+      setRoom(res.room);
+      setParticipantId(res.participant.id);
+      setToken(res.token);
+      syncRoomCodeToUrl(res.room.code);
+      setLobbyOpen(false);
+      showToast('Sala criada como Host!', 'success');
+    },
+    [http, showToast]
+  );
+
+  const joinRoom = useCallback(
+    async (input: { code: string; nickname: string }) => {
+      const code = sanitizeRoomCode(input.code);
+      if (!code) {
+        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Informe o código da sala.');
+      }
+      const existingSession = readStoredSession(code);
+      const res = await http.joinRoom(code, {
+        nickname: input.nickname.trim(),
+        ...(existingSession?.token ? { resumeToken: existingSession.token } : {}),
+      });
+      setIsSoloMode(false);
+      setSoloModeSavedActive(false);
+      saveStoredSession({
+        roomCode: res.room.code,
+        token: res.token,
+        participantId: res.participant.id,
+        nickname: res.participant.nickname,
+      });
+      setRoom(res.room);
+      setParticipantId(res.participant.id);
+      setToken(res.token);
+      syncRoomCodeToUrl(res.room.code);
+      setLobbyOpen(false);
+      showToast('Conectado à sala!', 'success');
+    },
+    [http, showToast]
+  );
+
+  const enterSoloMode = useCallback(
+    (nickname?: string) => {
+      const existing = loadSoloSnapshot();
+      const chosen =
+        nickname && nickname.trim().length > 0
+          ? {
+              ...existing,
+              participants: existing.participants.map((p, idx) =>
+                idx === 0 ? { ...p, nickname: nickname.trim() } : p
+              ),
+            }
+          : existing;
+      saveSoloSnapshot(chosen);
+      setSoloModeSavedActive(true);
+      setIsSoloMode(true);
+      setRoom(chosen);
+      setParticipantId(getSoloMe(chosen).id);
+      setToken(null);
+      setLobbyOpen(false);
+      showToast('Modo Solo local ativado (salvo neste navegador).', 'info');
+    },
+    [showToast]
+  );
+
+  const openSwitchRoomModal = useCallback(() => {
+    setLobbyCancelable(Boolean(room));
+    setLobbyInitialTab('join');
+    setLobbyPrefillCode('');
+    setLobbyOpen(true);
+  }, [room]);
+
+  const closeLobbyModal = useCallback(() => {
+    if (room) {
+      setLobbyOpen(false);
+    }
+  }, [room]);
+
+  const updateSoloRoom = useCallback(
+    (updater: (prev: RoomSnapshot) => RoomSnapshot) => {
+      setRoom((prev) => {
+        const base = prev ?? createInitialSoloSnapshot();
+        const next = updater(base);
+        saveSoloSnapshot(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const requireOnlineAuth = (): { code: string; token: string } => {
+    if (!room || !token) {
+      throw new Error('Sem sessão ativa');
+    }
+    return { code: room.code, token };
+  };
+
+  const hostAuth = useCallback(
+    async (pin: string) => {
+      if (isSoloMode) return;
+      const { code, token: authToken } = requireOnlineAuth();
+      await http.hostAuth(code, authToken, pin);
+      const snap = await http.getRoom(code, authToken);
+      setRoom(snap.room);
+      showToast('Modo Host ativado!', 'success');
+    },
+    [http, isSoloMode, room, showToast, token]
+  );
+
+  const hostLeave = useCallback(async () => {
+    if (isSoloMode) return;
+    const { code, token: authToken } = requireOnlineAuth();
+    await http.hostLeave(code, authToken);
+    const snap = await http.getRoom(code, authToken);
+    setRoom(snap.room);
+    showToast('Você saiu do Modo Host.', 'info');
+  }, [http, isSoloMode, room, showToast, token]);
+
+  const updateSettings = useCallback(
+    async (patch: UpdateSettingsRequest) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => ({
+          ...prev,
+          version: prev.version + 1,
+          settings: { ...prev.settings, ...patch },
+        }));
+        showToast('Configurações salvas!', 'success');
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.updateSettings(code, authToken, patch);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              settings: res.settings,
+            }
+          : prev
+      );
+      showToast('Configurações da sala atualizadas!', 'success');
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const toggleWatched = useCallback(
+    async (movieId: string, watched: boolean) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => {
+          const nextWatched = { ...prev.watched };
+          const currentMe = getSoloMe(prev);
+          if (watched) {
+            nextWatched[movieId] = {
+              byParticipantId: currentMe.id,
+              byName: currentMe.nickname,
+              at: Date.now(),
+            };
+          } else {
+            delete nextWatched[movieId];
+          }
+          return recomputeSoloVoting(
+            { ...prev, version: prev.version + 1, watched: nextWatched },
+            prev.voting.myVotedMovieId
+          );
+        });
+        showToast(watched ? 'Marcado como assistido!' : 'Desmarcado.', 'success');
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      try {
+        const res = await http.setWatched(code, authToken, movieId, watched);
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                version: Math.max(prev.version, res.version),
+                watched: res.watched,
+              }
+            : prev
+        );
+        showToast(watched ? 'Marcado como assistido!' : 'Marcado como pendente.', 'success');
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Erro ao atualizar status.',
+          'error'
+        );
+      }
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const toggleSeenBefore = useCallback(
+    async (movieId: string, seen: boolean) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => {
+          const meId = getSoloMe(prev).id;
+          const current = new Set(prev.seenBefore[movieId] ?? []);
+          if (seen) current.add(meId);
+          else current.delete(meId);
+          return {
+            ...prev,
+            version: prev.version + 1,
+            seenBefore: { ...prev.seenBefore, [movieId]: Array.from(current) },
+          };
+        });
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      try {
+        const res = await http.setSeenBefore(code, authToken, movieId, seen);
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                version: Math.max(prev.version, res.version),
+                seenBefore: res.seenBefore,
+              }
+            : prev
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Erro ao atualizar.', 'error');
+      }
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const updateLoki = useCallback(
+    async (patch: { mode?: LokiMode; episodeToggle?: { id: string; watched: boolean } }) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => setSoloLoki(prev, patch));
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      try {
+        const res = await http.patchLoki(code, authToken, patch);
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                version: Math.max(prev.version, res.version),
+                lokiMode: res.lokiMode,
+                lokiEpisodes: res.lokiEpisodes,
+              }
+            : prev
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Erro ao atualizar Loki.',
+          'error'
+        );
+      }
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const addCustomMovie = useCallback(
+    async (input: CustomMovieInput) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => addSoloCustomMovie(prev, input));
+        showToast(`"${input.title}" adicionado!`, 'success');
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.addMovie(code, authToken, input);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              movies: prev.movies.some((m) => m.id === res.movie.id)
+                ? prev.movies
+                : [...prev.movies, res.movie],
+            }
+          : prev
+      );
+      showToast(`"${res.movie.title}" adicionado à maratona!`, 'success');
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const deleteMovie = useCallback(
+    async (movieId: string) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => ({
+          ...prev,
+          version: prev.version + 1,
+          movies: prev.movies.filter((m) => m.id !== movieId),
+        }));
+        showToast('Título removido.', 'info');
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.deleteMovie(code, authToken, movieId);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              movies: prev.movies.filter((m) => m.id !== res.removedMovieId),
+            }
+          : prev
+      );
+      showToast('Título removido.', 'info');
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const searchTmdb = useCallback(
+    async (query: string): Promise<TmdbSearchResult[]> => {
+      if (isSoloMode) return [];
+      const { token: authToken } = requireOnlineAuth();
+      const res = await http.searchTmdb(authToken, query);
+      return res.results;
+    },
+    [http, isSoloMode, room, token]
+  );
+
+  const openVoting = useCallback(
+    async (opts: { blind?: boolean; resetExistingVotes?: boolean }) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => ({
+          ...prev,
+          version: prev.version + 1,
+          voting: {
+            ...prev.voting,
+            status: 'open',
+            blind: Boolean(opts.blind),
+            winnerMovieId: null,
+            tiedMovieIds: [],
+          },
+        }));
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.openVoting(code, authToken, opts);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              voting: res.voting,
+            }
+          : prev
+      );
+      showToast(
+        opts.blind ? 'Votação secreta aberta!' : 'Votação ao vivo aberta!',
+        'success'
+      );
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const revealVoting = useCallback(async () => {
+    if (isSoloMode) {
+      updateSoloRoom((prev) => {
+        const winner = prev.voting.myVotedMovieId;
+        return {
+          ...prev,
+          version: prev.version + 1,
+          voting: {
+            ...prev.voting,
+            status: 'revealed',
+            winnerMovieId: winner,
+            tiedMovieIds: [],
+          },
+        };
+      });
+      triggerConfetti(false);
+      return;
+    }
+    const { code, token: authToken } = requireOnlineAuth();
+    const res = await http.revealVoting(code, authToken);
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            version: Math.max(prev.version, res.version),
+            voting: res.voting,
+          }
+        : prev
+    );
+    if (res.voting.winnerMovieId) {
+      triggerConfetti(false);
+    }
+  }, [http, isSoloMode, room, token, updateSoloRoom]);
+
+  const tiebreakVoting = useCallback(
+    async (input: { mode: 'random' } | { mode: 'manual'; movieId: string }) => {
+      if (isSoloMode) return;
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.tiebreakVoting(code, authToken, input);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              voting: res.voting,
+            }
+          : prev
+      );
+      runTiebreakAnimation(res.candidates, res.winnerMovieId);
+    },
+    [http, isSoloMode, room, runTiebreakAnimation, token]
+  );
+
+  const resetVoting = useCallback(async () => {
+    if (isSoloMode) {
+      updateSoloRoom((prev) => ({
+        ...prev,
+        version: prev.version + 1,
+        voting: {
+          status: 'closed',
+          blind: false,
+          totalVotes: 0,
+          votedParticipantIds: [],
+          votedParticipantNames: [],
+          myVotedMovieId: null,
+          winnerMovieId: null,
+          tiedMovieIds: [],
+          tallies: [],
+        },
+      }));
+      showToast('Votação zerada.', 'info');
+      return;
+    }
+    const { code, token: authToken } = requireOnlineAuth();
+    const res = await http.resetVoting(code, authToken);
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            version: Math.max(prev.version, res.version),
+            voting: res.voting,
+          }
+        : prev
+    );
+    showToast('Votação zerada.', 'info');
+  }, [http, isSoloMode, room, showToast, token, updateSoloRoom]);
+
+  const castVote = useCallback(
+    async (movieId: string) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => recomputeSoloVoting(prev, movieId));
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.castVote(code, authToken, movieId);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              voting: res.voting,
+            }
+          : prev
+      );
+    },
+    [http, isSoloMode, room, token, updateSoloRoom]
+  );
+
+  const removeVote = useCallback(async () => {
+    if (isSoloMode) {
+      updateSoloRoom((prev) => recomputeSoloVoting(prev, null));
+      return;
+    }
+    const { code, token: authToken } = requireOnlineAuth();
+    const res = await http.removeVote(code, authToken);
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            version: Math.max(prev.version, res.version),
+            voting: res.voting,
+          }
+        : prev
+    );
+  }, [http, isSoloMode, room, token, updateSoloRoom]);
+
+  const startWatchSession = useCallback(
+    async (movieId: string) => {
+      if (isSoloMode) {
+        const now = Date.now();
+        updateSoloRoom((prev) => ({
+          ...prev,
+          version: prev.version + 1,
+          watchSession: {
+            movieId,
+            status: 'lobby',
+            startedByParticipantId: getSoloMe(prev).id,
+            startedAt: now,
+            readyParticipantIds: [],
+            countdownSeconds: null,
+            countdownTargetMs: null,
+            anchorPositionSec: 0,
+            anchorServerMs: now,
+            pausedByName: null,
+            pauseReason: null,
+            updatedAt: now,
+          },
+        }));
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.startWatchSession(code, authToken, movieId);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              watchSession: res.watchSession,
+            }
+          : prev
+      );
+    },
+    [http, isSoloMode, room, token, updateSoloRoom]
+  );
+
+  const setWatchReady = useCallback(
+    async (ready: boolean) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => {
+          if (!prev.watchSession) return prev;
+          const meId = getSoloMe(prev).id;
+          const set = new Set(prev.watchSession.readyParticipantIds);
+          if (ready) set.add(meId);
+          else set.delete(meId);
+          return {
+            ...prev,
+            watchSession: {
+              ...prev.watchSession,
+              readyParticipantIds: Array.from(set),
+            },
+          };
+        });
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.setWatchReady(code, authToken, ready);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              watchSession: res.watchSession,
+            }
+          : prev
+      );
+    },
+    [http, isSoloMode, room, token, updateSoloRoom]
+  );
+
+  const startWatchCountdown = useCallback(
+    async (seconds: 3 | 5 = 3) => {
+      if (isSoloMode) {
+        const now = Date.now();
+        const target = now + seconds * 1000;
+        updateSoloRoom((prev) =>
+          prev.watchSession
+            ? {
+                ...prev,
+                watchSession: {
+                  ...prev.watchSession,
+                  status: 'counting_down',
+                  countdownSeconds: seconds,
+                  countdownTargetMs: target,
+                  anchorPositionSec: 0,
+                  anchorServerMs: target,
+                  updatedAt: now,
+                },
+              }
+            : prev
+        );
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.startWatchCountdown(code, authToken, seconds);
+      setClockOffsetMs(res.serverTime - Date.now());
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              watchSession: res.watchSession,
+            }
+          : prev
+      );
+    },
+    [http, isSoloMode, room, token, updateSoloRoom]
+  );
+
+  const controlWatchPlayback = useCallback(
+    async (input: {
+      action: 'play' | 'pause' | 'seek';
+      positionSec?: number;
+      reason?: string;
+    }) => {
+      if (isSoloMode) {
+        const now = Date.now();
+        updateSoloRoom((prev) => {
+          if (!prev.watchSession) return prev;
+          const ws = prev.watchSession;
+          const currentPos =
+            ws.status === 'playing'
+              ? ws.anchorPositionSec + Math.max(0, (now - ws.anchorServerMs) / 1000)
+              : ws.anchorPositionSec;
+          return {
+            ...prev,
+            watchSession: {
+              ...ws,
+              status:
+                input.action === 'pause'
+                  ? 'paused'
+                  : 'playing',
+              anchorPositionSec: input.positionSec ?? currentPos,
+              anchorServerMs: now,
+              pausedByName: input.action === 'pause' ? 'Você' : null,
+              pauseReason: input.action === 'pause' ? input.reason ?? null : null,
+              updatedAt: now,
+            },
+          };
+        });
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.controlWatchPlayback(code, authToken, input);
+      setClockOffsetMs(res.serverTime - Date.now());
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              watchSession: res.watchSession,
+            }
+          : prev
+      );
+    },
+    [http, isSoloMode, room, token, updateSoloRoom]
+  );
+
+  const finishWatchSession = useCallback(
+    async (opts: { markWatched?: boolean; promptReviews?: boolean }) => {
+      if (isSoloMode) {
+        const movieId = room?.watchSession?.movieId;
+        if (movieId && opts.markWatched) {
+          await toggleWatched(movieId, true);
+        }
+        updateSoloRoom((prev) => ({ ...prev, watchSession: null }));
+        if (movieId && opts.promptReviews) {
+          setActiveReviewMovieId(movieId);
+        }
+        return;
+      }
+      const movieId = room?.watchSession?.movieId;
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.finishWatchSession(code, authToken, opts);
+      setPauseRequestNotice(null);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              watchSession: null,
+            }
+          : prev
+      );
+      if (opts.markWatched) {
+        await resyncRoom(code, authToken);
+      }
+      if (opts.promptReviews && movieId) {
+        setActiveReviewMovieId(movieId);
+      }
+    },
+    [http, isSoloMode, resyncRoom, room, toggleWatched, token, updateSoloRoom]
+  );
+
+  const sendPauseRequest = useCallback(
+    (reason?: string) => {
+      if (isSoloMode) {
+        setPauseRequestNotice({ byName: 'Você', reason, at: Date.now() });
+        return;
+      }
+      wsRef.current?.send({
+        type: 'watch:pause_request',
+        payload: { ...(reason?.trim() ? { reason: reason.trim() } : {}) },
+      });
+    },
+    [isSoloMode]
+  );
+
+  const sendReaction = useCallback(
+    (emoji: ReactionEmoji) => {
+      if (isSoloMode) {
+        spawnFloatingReaction(emoji, 'Você', `${Date.now()}-${Math.random()}`);
+        return;
+      }
+      wsRef.current?.send({
+        type: 'reaction:send',
+        payload: { emoji },
+      });
+    },
+    [isSoloMode, spawnFloatingReaction]
+  );
+
+  const updateSpotlight = useCallback(
+    async (active: boolean, movieId?: string) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => ({
+          ...prev,
+          spotlight: {
+            active,
+            movieId: movieId ?? prev.spotlight.movieId ?? prev.movies[0]?.id ?? null,
+            hostParticipantId: active ? getSoloMe(prev).id : null,
+            updatedAt: Date.now(),
+          },
+        }));
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const seq = ++spotlightSeqRef.current;
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              spotlight: {
+                active,
+                movieId: movieId ?? prev.spotlight.movieId ?? prev.movies[0]?.id ?? null,
+                hostParticipantId: active ? participantId : null,
+                updatedAt: Date.now(),
+              },
+            }
+          : prev
+      );
+      const run = spotlightQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          const res = await http.updateSpotlight(code, authToken, {
+            active,
+            ...(movieId ? { movieId } : {}),
+          });
+          setRoom((prev) => {
+            if (!prev) return prev;
+            const nextVersion = Math.max(prev.version, res.version);
+            if (seq !== spotlightSeqRef.current) {
+              return { ...prev, version: nextVersion };
+            }
+            return {
+              ...prev,
+              version: nextVersion,
+              spotlight: res.spotlight,
+            };
+          });
+        });
+      spotlightQueueRef.current = run;
+      return run;
+    },
+    [http, isSoloMode, participantId, room, token, updateSoloRoom]
+  );
+
+  const upsertReview = useCallback(
+    async (
+      movieId: string,
+      input: { stars: number; comment?: string; hasSpoilers?: boolean }
+    ) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => {
+          const currentMe = getSoloMe(prev);
+          const list = [...(prev.reviews[movieId] ?? [])].filter(
+            (r) => r.participantId !== currentMe.id
+          );
+          const nextReview: Review = {
+            movieId,
+            participantId: currentMe.id,
+            participantName: currentMe.nickname,
+            stars: input.stars,
+            comment: (input.comment ?? '').trim().slice(0, 200),
+            hasSpoilers: Boolean(input.hasSpoilers),
+            updatedAt: Date.now(),
+          };
+          list.unshift(nextReview);
+          return {
+            ...prev,
+            version: prev.version + 1,
+            reviews: { ...prev.reviews, [movieId]: list },
+          };
+        });
+        showToast('Avaliação salva!', 'success');
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.upsertReview(code, authToken, movieId, input);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              reviews: {
+                ...prev.reviews,
+                [movieId]: res.reviews,
+              },
+            }
+          : prev
+      );
+      showToast('Avaliação publicada!', 'success');
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const deleteReview = useCallback(
+    async (movieId: string) => {
+      if (isSoloMode) {
+        updateSoloRoom((prev) => {
+          const meId = getSoloMe(prev).id;
+          return {
+            ...prev,
+            version: prev.version + 1,
+            reviews: {
+              ...prev.reviews,
+              [movieId]: (prev.reviews[movieId] ?? []).filter(
+                (r) => r.participantId !== meId
+              ),
+            },
+          };
+        });
+        showToast('Avaliação removida.', 'info');
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.deleteReview(code, authToken, movieId);
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              reviews: {
+                ...prev.reviews,
+                [movieId]: res.reviews,
+              },
+            }
+          : prev
+      );
+      showToast('Avaliação removida.', 'info');
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const fetchPodium = useCallback(async (): Promise<PodiumResponse> => {
+    if (isSoloMode) {
+      return computeSoloPodium(room ?? createInitialSoloSnapshot());
+    }
+    const { code, token: authToken } = requireOnlineAuth();
+    return http.getPodium(code, authToken);
+  }, [http, isSoloMode, room, token]);
+
+  const exportBackup = useCallback(async (): Promise<RoomBackupPayload> => {
+    if (isSoloMode) {
+      return exportSoloBackup(room ?? createInitialSoloSnapshot());
+    }
+    const { code, token: authToken } = requireOnlineAuth();
+    return http.exportRoom(code, authToken);
+  }, [http, isSoloMode, room, token]);
+
+  const importBackup = useCallback(
+    async (backup: unknown) => {
+      if (isSoloMode) {
+        const payload = backup as RoomBackupPayload;
+        if (!payload || payload.schemaVersion !== 1 || !Array.isArray(payload.movies)) {
+          throw new Error('Arquivo de backup inválido.');
+        }
+        updateSoloRoom((prev) => ({
+          ...prev,
+          version: prev.version + 1,
+          settings: payload.settings,
+          lokiMode: payload.lokiMode,
+          lokiEpisodes: payload.lokiEpisodes,
+          movies: payload.movies,
+          watched: payload.watched,
+          reviews: Object.fromEntries(
+            Object.entries(payload.reviews).map(([mId, list]) => [
+              mId,
+              list.map((r, i) => ({
+                movieId: mId,
+                participantId: r.participantId ?? `imp-${i}`,
+                participantName: r.participantName,
+                stars: r.stars,
+                comment: r.comment,
+                hasSpoilers: r.hasSpoilers,
+                updatedAt: r.updatedAt,
+              })),
+            ])
+          ),
+        }));
+        showToast('Backup importado!', 'success');
+        return;
+      }
+      const { code, token: authToken } = requireOnlineAuth();
+      const res = await http.importRoom(code, authToken, backup);
+      setRoom(res.room);
+      showToast('Backup da sala restaurado com sucesso!', 'success');
+    },
+    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+  );
+
+  const value: RoomContextValue = {
+    bootstrapping,
+    endpointConfig,
+    health,
+    backendReachable,
+    isSoloMode,
+    room,
+    me,
+    token,
+    wsStatus,
+    clockOffsetMs,
+    toasts,
+    floatingReactions,
+    reactionsMuted,
+    setReactionsMuted,
+    pauseRequestNotice,
+    dismissPauseRequest,
+    tiebreakAnimation,
+    lobbyOpen,
+    lobbyCancelable,
+    lobbyInitialTab,
+    lobbyPrefillCode,
+    openSwitchRoomModal,
+    closeLobbyModal,
+    viewMode,
+    setViewMode,
+    slideIndex,
+    setSlideIndex,
+    jumpToMovieSlide,
+    followingSpotlight,
+    setFollowingSpotlight,
+    activeReviewMovieId,
+    setActiveReviewMovieId,
+    showToast,
+    updateBackendApiUrl,
+    createRoom,
+    joinRoom,
+    enterSoloMode,
+    hostAuth,
+    hostLeave,
+    updateSettings,
+    toggleWatched,
+    toggleSeenBefore,
+    updateLoki,
+    addCustomMovie,
+    deleteMovie,
+    searchTmdb,
+    openVoting,
+    revealVoting,
+    tiebreakVoting,
+    resetVoting,
+    castVote,
+    removeVote,
+    startWatchSession,
+    setWatchReady,
+    startWatchCountdown,
+    controlWatchPlayback,
+    finishWatchSession,
+    sendPauseRequest,
+    sendReaction,
+    updateSpotlight,
+    upsertReview,
+    deleteReview,
+    fetchPodium,
+    exportBackup,
+    importBackup,
+  };
+
+  return <RoomContext.Provider value={value}>{children}</RoomContext.Provider>;
+}

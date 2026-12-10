@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: doomsday-watchlist-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: DATABASE_PATH
+        value: /tmp/doomsday.sqlite
+      - key: TOKEN_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        value: https://puppet04.github.io
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: TMDB_API_KEY
+        sync: false
