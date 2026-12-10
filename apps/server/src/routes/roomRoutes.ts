@@ -34,6 +34,27 @@ import {
 } from '../services/cookieService.js';
 import { requireHost, requireMember } from './authContext.js';
 
+function assertRenderPosterHostAllowed(
+  posterUrl: string | null | undefined,
+  isRender: boolean,
+  errCode: 'VALIDATION_ERROR' | 'INVALID_BACKUP'
+): void {
+  if (!isRender || !posterUrl) return;
+  try {
+    const hostname = new URL(posterUrl).hostname.toLowerCase();
+    if (
+      hostname === 'localhost' ||
+      hostname.endsWith('.local') ||
+      hostname.endsWith('.internal')
+    ) {
+      throw new AppError(errCode, 'URL local não permitida em produção.');
+    }
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError(errCode, 'URL do pôster inválida.');
+  }
+}
+
 export function registerRoomRoutes(
   app: FastifyInstance,
   deps: {
@@ -146,7 +167,7 @@ export function registerRoomRoutes(
 
     const pinRateKey = `pin-join:${req.ip}:${code}`;
     if (parsed.data.hostPin) {
-      pinLimiter.assertAllowed(pinRateKey);
+      pinLimiter.consumeAttempt(pinRateKey);
     }
 
     let resumeParticipantId: string | undefined;
@@ -175,7 +196,6 @@ export function registerRoomRoutes(
         cookieParticipantId,
         inviteKey: parsed.data.inviteKey,
         hostPin: parsed.data.hostPin,
-        onPinFailure: () => pinLimiter.recordFailure(pinRateKey),
         onPinSuccess: () => pinLimiter.clear(pinRateKey),
         onInvalidInvite: () => inviteLimiter.recordAttempt(inviteRateKey),
       },
@@ -279,6 +299,9 @@ export function registerRoomRoutes(
     if (!parsed.success) {
       throw new AppError('INVALID_BACKUP', undefined, parsed.error.flatten());
     }
+    for (const movie of parsed.data.backup.movies) {
+      assertRenderPosterHostAllowed(movie.posterUrl, config.isRender, 'INVALID_BACKUP');
+    }
     const { room, version } = await repo.importBackup(
       roomCode,
       participant,
@@ -308,12 +331,11 @@ export function registerRoomRoutes(
     }
 
     const rateKey = `${roomCode}:${participant.id}`;
-    pinLimiter.assertAllowed(rateKey);
+    pinLimiter.consumeAttempt(rateKey);
 
     const pinHash = await repo.getHostPinHash(roomCode);
     const valid = verifyHostPin(parsed.data.pin, pinHash);
     if (!valid) {
-      pinLimiter.recordFailure(rateKey);
       throw new AppError('INVALID_PIN');
     }
 
@@ -394,6 +416,7 @@ export function registerRoomRoutes(
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', undefined, parsed.error.flatten());
     }
+    assertRenderPosterHostAllowed(parsed.data.posterUrl, config.isRender, 'VALIDATION_ERROR');
     const { movie, movies, version, activity } = await repo.addCustomMovie(
       roomCode,
       participant.nickname,

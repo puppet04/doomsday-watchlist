@@ -5,19 +5,77 @@ export const HexColorSchema = z
   .string()
   .regex(/^#[0-9a-fA-F]{6}$/, 'Cor hexadecimal inválida.');
 
+const RESERVED_OBJECT_KEYS = new Set([
+  'prototype',
+  'constructor',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'toLocaleString',
+]);
+
+function isSafePosterHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false;
+    }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host.startsWith('[')) {
+      return false;
+    }
+    if (/^(?:\d+|0x[0-9a-f]+)$/i.test(host)) {
+      return false;
+    }
+    const labels = host.split('.');
+    if (labels.every((lbl) => /^(?:0x[0-9a-f]+|\d+)$/i.test(lbl))) {
+      if (labels.length !== 4) return false;
+      const octets: number[] = [];
+      for (const lbl of labels) {
+        if (!/^(?:0|[1-9]\d*)$/.test(lbl)) return false;
+        const num = Number(lbl);
+        if (!Number.isInteger(num) || num < 0 || num > 255) return false;
+        octets.push(num);
+      }
+      const [a, b] = octets as [number, number, number, number];
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 192 && b === 168) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        a >= 224
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const INVISIBLE_NICKNAME_CHARS =
+  /[\u200B-\u200D\u2060\uFEFF\u3164\uFFA0\u115F\u1160\u17B4\u17B5\u180E]/g;
+const DISALLOWED_NICKNAME_CHARS =
+  /[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069\u061C\u200E\u200F]/;
+
 export const SafeHttpUrlSchema = z
   .string()
   .trim()
   .max(2048)
   .url('URL inválida.')
-  .refine((value) => {
-    try {
-      const parsed = new URL(value);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-    } catch {
-      return false;
-    }
-  }, 'URL deve começar com http:// ou https://');
+  .refine(
+    isSafePosterHttpUrl,
+    'URL deve usar HTTP/HTTPS público válido sem credenciais embutidas.'
+  );
 
 export const IsoDateStringSchema = z.string().datetime({ offset: true });
 
@@ -30,13 +88,32 @@ export const RoomCodeSchema = z
     'Código da sala deve ter entre 2 e 16 caracteres (A-Z, 0-9 e hífens internos).'
   );
 
-export const NicknameSchema = z.string().trim().min(1).max(40);
+export const NicknameSchema = z.preprocess(
+  (val) =>
+    typeof val === 'string' ? val.replace(INVISIBLE_NICKNAME_CHARS, '').trim() : val,
+  z
+    .string()
+    .min(1, 'Apelido obrigatório.')
+    .max(40, 'Apelido deve ter no máximo 40 caracteres.')
+    .refine(
+      (val) => !DISALLOWED_NICKNAME_CHARS.test(val),
+      'Apelido contém caracteres invisíveis ou de controle não permitidos.'
+    )
+);
 
 export const HostPinSchema = z
   .string()
   .regex(/^\d{4,6}$/, 'O PIN do Host deve conter entre 4 e 6 dígitos numéricos.');
 
-export const MovieIdSchema = z.string().trim().min(1).max(64);
+export const MovieIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(
+    (id) => id.toLowerCase() !== '__proto__' && !RESERVED_OBJECT_KEYS.has(id),
+    'Identificador de filme inválido.'
+  );
 
 export const LokiEpisodeIdSchema = z.string().regex(/^T[12]E0[1-6]$/);
 
@@ -332,12 +409,61 @@ export const RoomBackupPayloadSchema = z
     roomCode: RoomCodeSchema,
     settings: RoomSettingsSchema.strict(),
     lokiMode: LokiModeSchema,
-    lokiEpisodes: z.record(z.string(), z.boolean()),
+    lokiEpisodes: z.record(z.string().min(1).max(32), z.boolean()),
     movies: z.array(MovieItemSchema).min(1).max(100),
-    watched: z.record(z.string(), WatchedEntrySchema.strict()),
-    reviews: z.record(z.string(), z.array(RoomBackupReviewSchema)),
+    watched: z.record(MovieIdSchema, WatchedEntrySchema.strict()),
+    reviews: z.record(MovieIdSchema, z.array(RoomBackupReviewSchema).max(100)),
   })
-  .strict();
+  .strict()
+  .superRefine((payload, ctx) => {
+    const seenMovieIds = new Set<string>();
+    for (const movie of payload.movies) {
+      if (seenMovieIds.has(movie.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['movies'],
+          message: 'IDs de filmes duplicados no backup.',
+        });
+        break;
+      }
+      seenMovieIds.add(movie.id);
+    }
+    if (Object.keys(payload.lokiEpisodes).length > 50) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['lokiEpisodes'],
+        message: 'Número excessivo de episódios de Loki no backup.',
+      });
+    }
+    if (Object.keys(payload.watched).length > 200) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['watched'],
+        message: 'Número excessivo de itens assistidos no backup.',
+      });
+    }
+    const reviewMovieKeys = Object.keys(payload.reviews);
+    if (reviewMovieKeys.length > 200) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reviews'],
+        message: 'Número excessivo de títulos com avaliações no backup.',
+      });
+    }
+    let totalReviews = 0;
+    for (const movieId of reviewMovieKeys) {
+      const list = Object.hasOwn(payload.reviews, movieId) ? payload.reviews[movieId] : undefined;
+      if (list) totalReviews += list.length;
+      if (totalReviews > 500) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['reviews'],
+          message: 'Total de avaliações no backup excede o limite permitido (500).',
+        });
+        break;
+      }
+    }
+  });
 export type RoomBackupPayload = z.infer<typeof RoomBackupPayloadSchema>;
 
 /**

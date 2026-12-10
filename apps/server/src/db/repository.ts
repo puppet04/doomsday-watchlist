@@ -367,7 +367,7 @@ export class RoomRepository {
     );
     const out: Record<string, string[]> = {};
     for (const row of rows) {
-      const list = out[row.movie_id] ?? [];
+      const list = Object.hasOwn(out, row.movie_id) ? out[row.movie_id]! : [];
       list.push(row.participant_id);
       out[row.movie_id] = list;
     }
@@ -390,7 +390,7 @@ export class RoomRepository {
         );
     const out: Record<string, Review[]> = {};
     for (const row of rows) {
-      const list = out[row.movie_id] ?? [];
+      const list = Object.hasOwn(out, row.movie_id) ? out[row.movie_id]! : [];
       list.push({
         movieId: row.movie_id,
         participantId: row.participant_id,
@@ -438,7 +438,9 @@ export class RoomRepository {
       ? voteRows.find((v) => v.participant_id === viewerParticipantId)?.movie_id ?? null
       : null;
     const myVotedMovieId =
-      viewerRawVote && !watched[viewerRawVote] && movies.some((m) => m.id === viewerRawVote)
+      viewerRawVote &&
+      !(Object.hasOwn(watched, viewerRawVote) && watched[viewerRawVote]) &&
+      movies.some((m) => m.id === viewerRawVote)
         ? viewerRawVote
         : null;
 
@@ -1487,7 +1489,9 @@ export class RoomRepository {
         ? votesByParticipant.get(viewerParticipantId) ?? null
         : null;
       const myVotedMovieId =
-        viewerRawVote && !watched[viewerRawVote] && movieIdSet.has(viewerRawVote)
+        viewerRawVote &&
+        !(Object.hasOwn(watched, viewerRawVote) && watched[viewerRawVote]) &&
+        movieIdSet.has(viewerRawVote)
           ? viewerRawVote
           : null;
 
@@ -2369,7 +2373,7 @@ export class RoomRepository {
     >();
 
     for (const movie of movies) {
-      const list = reviewsByMovie[movie.id] ?? [];
+      const list = Object.hasOwn(reviewsByMovie, movie.id) ? reviewsByMovie[movie.id]! : [];
       if (list.length === 0) continue;
 
       const avg = computeAverageRating(list);

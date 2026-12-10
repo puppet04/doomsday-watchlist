@@ -139,4 +139,167 @@ describe('@doomsday/web components & solo engine', () => {
     localStorage.clear();
     vi.unstubAllGlobals();
   });
+
+  it('blocks ?api= overrides on production domains, hides Host PIN on Join tab by default, and handles WebRTC audio fallback + sequential tracks', async () => {
+    const { resolveBackendConfig } = await import('../src/api/config');
+    const { WebRtcScreenStreamManager } = await import(
+      '../src/features/watch-party/webrtcStreamManager'
+    );
+
+    // 1. Production domain ignores malicious ?api= parameter and does not persist to localStorage
+    localStorage.clear();
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        hostname: 'puppet04.github.io',
+        origin: 'https://puppet04.github.io',
+        search: '?sala=DOOM1&api=https://evil-stealer.example',
+      },
+    });
+    try {
+      const prodCfg = resolveBackendConfig();
+      expect(prodCfg.apiBaseUrl).not.toBe('https://evil-stealer.example');
+      expect(localStorage.getItem('doomsday_custom_api_url_v1')).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+
+    // 2. LobbyModal clears PIN when switching from Create to Join and hides #lobby-pin by default on Join
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/health')) {
+        return new Response(
+          JSON.stringify({
+            status: 'ok',
+            serverTime: Date.now(),
+            dbMode: 'sqlite',
+            persistent: true,
+            ephemeralWarning: false,
+            tmdbEnabled: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    window.history.replaceState({}, '', '/');
+    try {
+      render(<App />);
+      const createPin = await screen.findByLabelText(/pin do host/i);
+      fireEvent.change(createPin, { target: { value: '9988' } });
+      expect((createPin as HTMLInputElement).value).toBe('9988');
+
+      fireEvent.click(screen.getByRole('tab', { name: /entrar na sala/i }));
+      expect(screen.queryByLabelText(/pin do host/i)).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /sou o criador da sala/i }));
+      const joinPin = screen.getByLabelText(/pin do host/i) as HTMLInputElement;
+      expect(joinPin.value).toBe('');
+    } finally {
+      window.history.replaceState({}, '', '/');
+      localStorage.clear();
+      vi.unstubAllGlobals();
+    }
+
+    // 3. WebRtcScreenStreamManager falls back to video-only on NotReadableError audio failure and emits distinct MediaStreams
+    const fakeVideoTrack = {
+      id: 'v1',
+      kind: 'video',
+      contentHint: '',
+      addEventListener: vi.fn(),
+      stop: vi.fn(),
+    };
+    const fakeAudioTrack = {
+      id: 'a1',
+      kind: 'audio',
+      stop: vi.fn(),
+    };
+    const getDisplayMediaMock = vi
+      .fn()
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Could not start audio source'), { name: 'NotReadableError' })
+      )
+      .mockResolvedValueOnce({
+        getTracks: () => [fakeVideoTrack],
+        getVideoTracks: () => [fakeVideoTrack],
+        getAudioTracks: () => [],
+      });
+
+    class FakeMediaStream {
+      readonly tracks: unknown[];
+      constructor(tracks: unknown[] = []) {
+        this.tracks = tracks;
+      }
+      getTracks() {
+        return this.tracks;
+      }
+    }
+    class FakePeerConnection {
+      static lastInstance: FakePeerConnection | null = null;
+      ontrack: ((evt: { track?: unknown; streams?: unknown[] }) => void) | null = null;
+      onicecandidate: ((evt: { candidate: null }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      remoteDescription: unknown = null;
+      connectionState = 'new';
+      constructor() {
+        FakePeerConnection.lastInstance = this;
+      }
+      async setRemoteDescription(desc: unknown) {
+        this.remoteDescription = desc;
+      }
+      async createAnswer() {
+        return { type: 'answer', sdp: 'v=0\r\nfake' };
+      }
+      async setLocalDescription() {}
+      async addIceCandidate() {}
+      close() {}
+    }
+
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    vi.stubGlobal('RTCPeerConnection', FakePeerConnection);
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      mediaDevices: { getDisplayMedia: getDisplayMediaMock },
+    });
+
+    try {
+      const sentWs: unknown[] = [];
+      const emittedRemoteStreams: unknown[] = [];
+      const warnings: string[] = [];
+
+      const mgr = new WebRtcScreenStreamManager({
+        sendWs: (evt) => sentWs.push(evt),
+        onLocalStreamChange: vi.fn(),
+        onRemoteStreamChange: (s) => emittedRemoteStreams.push(s),
+        onViewerStateChange: vi.fn(),
+        onHostStreamEndedUnexpectedly: vi.fn(),
+        onWarning: (msg) => warnings.push(msg),
+        onError: vi.fn(),
+      });
+
+      await mgr.startHosting('720p30', true);
+      expect(getDisplayMediaMock).toHaveBeenCalledTimes(2);
+      expect(warnings).toHaveLength(1);
+      expect(sentWs).toContainEqual({
+        type: 'stream:start',
+        payload: { quality: '720p30', hasAudio: false },
+      });
+
+      await mgr.handleSignal('host1', 'stream-1', { kind: 'offer', sdp: 'v=0\r\noffer' });
+      const pc = FakePeerConnection.lastInstance!;
+      pc.ontrack?.({ track: fakeAudioTrack, streams: [] });
+      pc.ontrack?.({ track: fakeVideoTrack, streams: [] });
+      expect(emittedRemoteStreams).toHaveLength(2);
+      expect(emittedRemoteStreams[0]).not.toBe(emittedRemoteStreams[1]);
+      mgr.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

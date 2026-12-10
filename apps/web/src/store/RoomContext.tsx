@@ -369,8 +369,8 @@ interface RoomContextValue {
   streamViewerStatus: StreamViewerConnectionState;
   localMediaStream: MediaStream | null;
   remoteMediaStream: MediaStream | null;
-  startScreenShare: (quality: StreamQuality) => Promise<void>;
-  switchScreenShare: (quality: StreamQuality) => Promise<void>;
+  startScreenShare: (quality: StreamQuality, captureAudio?: boolean) => Promise<void>;
+  switchScreenShare: (quality: StreamQuality, captureAudio?: boolean) => Promise<void>;
   stopScreenShare: () => void;
   joinScreenShare: () => void;
   leaveScreenShare: () => void;
@@ -815,6 +815,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       onHostStreamEndedUnexpectedly: () => {
         showToast('Compartilhamento de tela encerrado.', 'info');
       },
+      onWarning: (msg) => showToast(msg, 'warning'),
       onError: (msg) => showToast(msg, 'error'),
     });
     streamManagerRef.current = mgr;
@@ -2261,24 +2262,24 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   );
 
   const startScreenShare = useCallback(
-    async (quality: StreamQuality) => {
+    async (quality: StreamQuality, captureAudio = true) => {
       if (isSoloMode || !roomRef.current) return;
       const mgr = streamManagerRef.current;
       if (!mgr) {
         throw new Error('Transmissão indisponível no momento.');
       }
-      await mgr.startHosting(quality);
+      await mgr.startHosting(quality, captureAudio);
       setStreamSetupOpen(false);
     },
     [isSoloMode]
   );
 
   const switchScreenShare = useCallback(
-    async (quality: StreamQuality) => {
+    async (quality: StreamQuality, captureAudio = true) => {
       if (isSoloMode || !roomRef.current) return;
       const mgr = streamManagerRef.current;
       if (!mgr) return;
-      await mgr.switchScreen(quality);
+      await mgr.switchScreen(quality, captureAudio);
     },
     [isSoloMode]
   );

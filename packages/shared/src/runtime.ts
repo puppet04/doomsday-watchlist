@@ -194,7 +194,7 @@ export function computeMarathonStats(
     const mins = getMovieMinutes(movie, lokiMode);
     totalMinutes += mins;
 
-    if (Boolean(watched?.[movie.id])) {
+    if (Boolean(watched && Object.hasOwn(watched, movie.id) && watched[movie.id])) {
       watchedCount += 1;
       watchedMinutes += mins;
     }
@@ -212,7 +212,9 @@ export function computeMarathonStats(
 
   if (lokiMovie) {
     hasLoki = true;
-    isLokiWatched = Boolean(watched?.[lokiMovie.id]);
+    isLokiWatched = Boolean(
+      watched && Object.hasOwn(watched, lokiMovie.id) && watched[lokiMovie.id]
+    );
     const relevantEpisodes =
       lokiMode === 'short'
         ? lokiCatalog.filter((episode) => episode.isKey)
@@ -220,7 +222,7 @@ export function computeMarathonStats(
 
     lokiTotalEpisodes = relevantEpisodes.length;
     lokiWatchedEpisodes = relevantEpisodes.filter((episode) =>
-      Boolean(lokiEpisodes?.[episode.id])
+      Boolean(lokiEpisodes && Object.hasOwn(lokiEpisodes, episode.id) && lokiEpisodes[episode.id])
     ).length;
 
     if (!isLokiWatched && lokiTotalEpisodes > 0 && lokiWatchedEpisodes > 0) {
@@ -434,7 +436,7 @@ export function computeVoteStats<TMovie extends RuntimeMovieLike>(
     const movieId = typeof entry.movieId === 'string' ? entry.movieId : '';
     const found = movieId ? movieLookup.get(movieId) : undefined;
 
-    if (!found || Boolean(watched?.[movieId])) {
+    if (!found || Boolean(watched && Object.hasOwn(watched, movieId) && watched[movieId])) {
       excludedVotes += 1;
       continue;
     }

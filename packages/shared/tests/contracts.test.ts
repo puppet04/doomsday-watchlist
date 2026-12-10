@@ -55,6 +55,8 @@ import { DEFAULT_TARGET_DATE, DOOMSDAY_CATALOG } from '../src/catalog.js';
 import {
   CustomMovieInputSchema,
   HostPinSchema,
+  MovieIdSchema,
+  NicknameSchema,
   RoomBackupPayloadSchema,
   RoomCodeSchema,
   SafeHttpUrlSchema,
@@ -929,5 +931,45 @@ describe('WebSocket event schemas & protocol constants', () => {
         },
       }).success
     ).toBe(false);
+  });
+
+  it('rejects LAN/metadata SSRF URLs, invisible/BiDi nicknames, Object.prototype movieIds, and amplified/duplicate backups', () => {
+    for (const unsafeUrl of [
+      'http://127.0.0.1:8080/admin',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://192.168.1.1/p.jpg',
+      'http://10.0.0.1/p.jpg',
+      'http://172.16.0.1/p.jpg',
+      'http://2130706433/p.jpg',
+      'http://[::1]/p.jpg',
+      'https://admin:secret@example.com/p.jpg',
+    ]) {
+      expect(SafeHttpUrlSchema.safeParse(unsafeUrl).success, unsafeUrl).toBe(false);
+    }
+
+    for (const badNick of ['\u200B\u200B', 'Host\u202EgnipooS', 'User\u0000Admin']) {
+      expect(NicknameSchema.safeParse(badNick).success).toBe(false);
+    }
+    expect(NicknameSchema.safeParse('<script>window.__xss=1</script>').success).toBe(true);
+    expect(NicknameSchema.safeParse('  Victor  ').data).toBe('Victor');
+
+    for (const reservedId of ['toString', 'constructor', '__proto__']) {
+      expect(MovieIdSchema.safeParse(reservedId).success, reservedId).toBe(false);
+    }
+
+    const baseExport = sanitizeRoomForExport(createSampleRoomSnapshot());
+    const dupMovies = structuredClone(baseExport);
+    dupMovies.movies[1]!.id = dupMovies.movies[0]!.id;
+    expect(RoomBackupPayloadSchema.safeParse(dupMovies).success).toBe(false);
+
+    const tooManyReviews = structuredClone(baseExport);
+    tooManyReviews.reviews[baseExport.movies[0]!.id] = Array.from({ length: 101 }, (_, i) => ({
+      participantName: 'Bot',
+      stars: 5,
+      comment: 'x',
+      hasSpoilers: false,
+      updatedAt: i,
+    }));
+    expect(RoomBackupPayloadSchema.safeParse(tooManyReviews).success).toBe(false);
   });
 });

@@ -149,6 +149,12 @@ export class WsHub {
           return;
         }
         recent.push(now);
+        if (!this.reactionBuckets.has(key) && this.reactionBuckets.size >= 4096) {
+          const oldestKey = this.reactionBuckets.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.reactionBuckets.delete(oldestKey);
+          }
+        }
         this.reactionBuckets.set(key, recent);
 
         const participant = await this.repo.getParticipantById(
@@ -238,6 +244,15 @@ export class WsHub {
         }
         if (!participant.isHost) {
           this.sendError(conn.socket, 'FORBIDDEN_HOST_ONLY');
+          return;
+        }
+        const existingStream = this.activeStreams.get(roomCode);
+        if (existingStream && existingStream.hostParticipantId !== participantId) {
+          this.sendError(
+            conn.socket,
+            'VALIDATION_ERROR',
+            `${existingStream.hostName} já está transmitindo a tela nesta sala.`
+          );
           return;
         }
         const nextStream: ActiveRoomStream = {
@@ -415,6 +430,15 @@ export class WsHub {
     }
 
     clearTimeout(conn.authTimer);
+    if (
+      conn.authenticated &&
+      conn.roomCode &&
+      conn.participantId &&
+      (conn.roomCode !== roomCode || conn.participantId !== participant.id)
+    ) {
+      this.detachFromCurrentRoom(conn);
+    }
+
     conn.authenticated = true;
     conn.roomCode = roomCode;
     conn.participantId = participant.id;
@@ -462,6 +486,50 @@ export class WsHub {
     await this.broadcastPresence(roomCode);
   }
 
+  private detachFromCurrentRoom(conn: ClientConnection): void {
+    const prevRoom = conn.roomCode;
+    const prevParticipantId = conn.participantId;
+    if (!prevRoom || !prevParticipantId) return;
+
+    const prevSet = this.roomSockets.get(prevRoom);
+    if (prevSet) {
+      prevSet.delete(conn);
+      if (prevSet.size === 0) {
+        this.roomSockets.delete(prevRoom);
+      }
+    }
+
+    conn.roomCode = null;
+    conn.participantId = null;
+    conn.authenticated = false;
+
+    if (!this.hasActiveSocket(prevRoom, prevParticipantId)) {
+      this.cleanupStreamParticipation(prevRoom, prevParticipantId);
+      void this.broadcastPresence(prevRoom).catch(() => {});
+    }
+  }
+
+  private cleanupStreamParticipation(roomCode: string, participantId: string): void {
+    const activeStream = this.activeStreams.get(roomCode);
+    if (!activeStream) return;
+    if (activeStream.hostParticipantId === participantId) {
+      this.activeStreams.delete(roomCode);
+      this.broadcastToRoom(roomCode, {
+        type: 'stream:state',
+        payload: { stream: this.buildStreamState(undefined) },
+      });
+    } else if (activeStream.viewerIds.delete(participantId)) {
+      this.sendToParticipant(roomCode, activeStream.hostParticipantId, {
+        type: 'stream:viewer_left',
+        payload: { streamId: activeStream.streamId, viewerId: participantId },
+      });
+      this.broadcastToRoom(roomCode, {
+        type: 'stream:state',
+        payload: { stream: this.buildStreamState(activeStream) },
+      });
+    }
+  }
+
   private onAuthenticatedDisconnect(conn: ClientConnection): void {
     const roomCode = conn.roomCode!;
     const participantId = conn.participantId!;
@@ -479,25 +547,7 @@ export class WsHub {
       return;
     }
 
-    const activeStream = this.activeStreams.get(roomCode);
-    if (activeStream) {
-      if (activeStream.hostParticipantId === participantId) {
-        this.activeStreams.delete(roomCode);
-        this.broadcastToRoom(roomCode, {
-          type: 'stream:state',
-          payload: { stream: this.buildStreamState(undefined) },
-        });
-      } else if (activeStream.viewerIds.delete(participantId)) {
-        this.sendToParticipant(roomCode, activeStream.hostParticipantId, {
-          type: 'stream:viewer_left',
-          payload: { streamId: activeStream.streamId, viewerId: participantId },
-        });
-        this.broadcastToRoom(roomCode, {
-          type: 'stream:state',
-          payload: { stream: this.buildStreamState(activeStream) },
-        });
-      }
-    }
+    this.cleanupStreamParticipation(roomCode, participantId);
 
     const graceKey = `${roomCode}:${participantId}`;
     const existing = this.graceTimers.get(graceKey);
@@ -507,6 +557,7 @@ export class WsHub {
 
     const timer = setTimeout(() => {
       this.graceTimers.delete(graceKey);
+      this.reactionBuckets.delete(graceKey);
       void this.broadcastPresence(roomCode).catch(() => {});
     }, WS_PRESENCE_GRACE_MS);
     timer.unref();

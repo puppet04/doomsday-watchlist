@@ -67,6 +67,7 @@ export function LobbyModal() {
   const [roomCode, setRoomCode] = useState('');
   const [inviteKeyInput, setInviteKeyInput] = useState('');
   const [hostPin, setHostPin] = useState('');
+  const [showJoinHostPin, setShowJoinHostPin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [existingConflictCode, setExistingConflictCode] = useState<string | null>(null);
@@ -78,6 +79,8 @@ export function LobbyModal() {
       setRoomCode(lobbyPrefillCode);
     }
     setInviteKeyInput(lobbyPrefillInviteKey);
+    setHostPin('');
+    setShowJoinHostPin(false);
     setError(null);
     setExistingConflictCode(null);
   }, [lobbyInitialTab, lobbyOpen, lobbyPrefillCode, lobbyPrefillInviteKey]);
@@ -151,9 +154,9 @@ export function LobbyModal() {
       setError('Informe o código da sala (ex: DOOM-616).');
       return;
     }
-    const trimmedPin = hostPin.trim();
+    const trimmedPin = showJoinHostPin ? hostPin.trim() : '';
     if (trimmedPin.length > 0 && !/^\d{4,6}$/.test(trimmedPin)) {
-      setError('O PIN do Host deve ter 4 a 6 dígitos numéricos (ou deixe vazio para convidado).');
+      setError('O PIN do Host deve ter 4 a 6 dígitos numéricos (ou entre como convidado).');
       return;
     }
     const trimmedInvite = inviteKeyInput.trim();
@@ -220,6 +223,8 @@ export function LobbyModal() {
           aria-selected={tab === 'create'}
           onClick={() => {
             setTab('create');
+            setHostPin('');
+            setShowJoinHostPin(false);
             setError(null);
             setExistingConflictCode(null);
           }}
@@ -237,6 +242,8 @@ export function LobbyModal() {
           aria-selected={tab === 'join'}
           onClick={() => {
             setTab('join');
+            setHostPin('');
+            setShowJoinHostPin(false);
             setError(null);
             setExistingConflictCode(null);
           }}
@@ -349,41 +356,51 @@ export function LobbyModal() {
                 Convite validado pelo link
               </div>
             )}
-            <p className="text-[11px] text-slate-500 mt-1">
-              Sem o link completo, apenas o Host entra usando o PIN.
-            </p>
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowJoinHostPin((prev) => !prev);
+                  setHostPin('');
+                }}
+                className="text-[11px] text-slate-400 hover:text-emerald-300 underline underline-offset-2 transition cursor-pointer text-left"
+              >
+                {showJoinHostPin
+                  ? 'Cancelar entrada com PIN — entrar como convidado'
+                  : 'Sou o criador da sala (recuperar Modo Host com PIN)'}
+              </button>
+            </div>
           </div>
         )}
 
-        <div>
-          <label
-            htmlFor="lobby-pin"
-            className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
-          >
-            {tab === 'create' ? (
-              'PIN do Host (4 a 6 dígitos)'
-            ) : (
-              <>
-                PIN do Host <span className="text-slate-500">(opcional)</span>
-              </>
-            )}
-          </label>
-          <input
-            id="lobby-pin"
-            type="password"
-            inputMode="numeric"
-            maxLength={6}
-            value={hostPin}
-            onChange={(e) => setHostPin(e.target.value)}
-            placeholder={tab === 'create' ? 'Ex: 2026' : 'Só se você for o Host'}
-            className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white tracking-[0.3em] text-sm placeholder-slate-500 placeholder:tracking-normal"
-          />
-          <p className="text-[11px] text-slate-500 mt-1">
-            {tab === 'create'
-              ? 'Validado com segurança no servidor para controlar votações, sessão de play e progresso.'
-              : 'Deixe em branco para entrar como convidado ou digite o PIN para entrar como Host.'}
-          </p>
-        </div>
+        {(tab === 'create' || showJoinHostPin) && (
+          <div>
+            <label
+              htmlFor="lobby-pin"
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+            >
+              {tab === 'create'
+                ? 'PIN do Host (4 a 6 dígitos)'
+                : 'PIN do Host (recuperação)'}
+            </label>
+            <input
+              id="lobby-pin"
+              type="password"
+              inputMode="numeric"
+              autoComplete={tab === 'create' ? 'new-password' : 'off'}
+              maxLength={6}
+              value={hostPin}
+              onChange={(e) => setHostPin(e.target.value)}
+              placeholder={tab === 'create' ? 'Ex: 2026' : 'Digite o PIN definido ao criar a sala'}
+              className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white tracking-[0.3em] text-sm placeholder-slate-500 placeholder:tracking-normal"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {tab === 'create'
+                ? 'Validado com segurança no servidor para controlar votações, sessão de play e progresso.'
+                : 'Só use se você for o criador da sala. Quem entra pelo link participa automaticamente como convidado.'}
+            </p>
+          </div>
+        )}
 
         {error && (
           <div

@@ -38,8 +38,10 @@ export function WatchPartyBar() {
     room,
     me,
     isSoloMode,
+    streamState,
     isBroadcasting,
     setStreamSetupOpen,
+    joinScreenShare,
     clockOffsetMs,
     pauseRequestNotice,
     dismissPauseRequest,
@@ -82,6 +84,9 @@ export function WatchPartyBar() {
 
   if (!room || !ws) return null;
 
+  const anotherHostStreaming = Boolean(
+    streamState?.active && streamState.hostParticipantId && streamState.hostParticipantId !== me?.id
+  );
   const movie = room.movies.find((m) => m.id === ws.movieId);
   const onlineCount = Math.max(
     1,
@@ -190,11 +195,13 @@ export function WatchPartyBar() {
                 {!isSoloMode && !isBroadcasting && (
                   <button
                     type="button"
-                    onClick={() => setStreamSetupOpen(true)}
+                    onClick={() =>
+                      anotherHostStreaming ? joinScreenShare() : setStreamSetupOpen(true)
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-obsidian-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition cursor-pointer"
                   >
                     <MonitorPlay className="w-3.5 h-3.5" />
-                    Transmitir Tela
+                    {anotherHostStreaming ? 'Assistir Transmissão Ao Vivo' : 'Transmitir Tela'}
                   </button>
                 )}
                 <button

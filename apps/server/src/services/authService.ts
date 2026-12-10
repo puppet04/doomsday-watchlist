@@ -94,6 +94,7 @@ export function verifySessionToken(
 }
 
 export class PinRateLimiter {
+  private static readonly MAX_BUCKETS = 4096;
   private readonly buckets = new Map<string, number[]>();
 
   private prune(key: string, now: number): number[] {
@@ -107,6 +108,22 @@ export class PinRateLimiter {
     return list;
   }
 
+  private enforceCap(now: number): void {
+    if (this.buckets.size < PinRateLimiter.MAX_BUCKETS) return;
+    const windowStart = now - HOST_PIN_RATE_LIMIT.windowMs;
+    for (const [k, timestamps] of this.buckets) {
+      if (timestamps.every((ts) => ts <= windowStart)) {
+        this.buckets.delete(k);
+      }
+    }
+    if (this.buckets.size >= PinRateLimiter.MAX_BUCKETS) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.buckets.delete(oldestKey);
+      }
+    }
+  }
+
   assertAllowed(key: string, now: number = Date.now()): void {
     const attempts = this.prune(key, now);
     if (attempts.length >= HOST_PIN_RATE_LIMIT.maxAttempts) {
@@ -114,8 +131,23 @@ export class PinRateLimiter {
     }
   }
 
+  consumeAttempt(key: string, now: number = Date.now()): void {
+    const attempts = this.prune(key, now);
+    if (attempts.length >= HOST_PIN_RATE_LIMIT.maxAttempts) {
+      throw new AppError('RATE_LIMITED');
+    }
+    if (!this.buckets.has(key)) {
+      this.enforceCap(now);
+    }
+    attempts.push(now);
+    this.buckets.set(key, attempts);
+  }
+
   recordFailure(key: string, now: number = Date.now()): void {
     const attempts = this.prune(key, now);
+    if (!this.buckets.has(key)) {
+      this.enforceCap(now);
+    }
     attempts.push(now);
     this.buckets.set(key, attempts);
   }
@@ -126,6 +158,7 @@ export class PinRateLimiter {
 }
 
 export class SlidingWindowRateLimiter {
+  private static readonly MAX_BUCKETS = 4096;
   private readonly buckets = new Map<string, number[]>();
 
   constructor(
@@ -144,6 +177,22 @@ export class SlidingWindowRateLimiter {
     return list;
   }
 
+  private enforceCap(now: number): void {
+    if (this.buckets.size < SlidingWindowRateLimiter.MAX_BUCKETS) return;
+    const windowStart = now - this.windowMs;
+    for (const [k, timestamps] of this.buckets) {
+      if (timestamps.every((ts) => ts <= windowStart)) {
+        this.buckets.delete(k);
+      }
+    }
+    if (this.buckets.size >= SlidingWindowRateLimiter.MAX_BUCKETS) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.buckets.delete(oldestKey);
+      }
+    }
+  }
+
   assertAllowed(key: string, now: number = Date.now()): void {
     const attempts = this.prune(key, now);
     if (attempts.length >= this.maxAttempts) {
@@ -153,6 +202,9 @@ export class SlidingWindowRateLimiter {
 
   recordAttempt(key: string, now: number = Date.now()): void {
     const attempts = this.prune(key, now);
+    if (!this.buckets.has(key)) {
+      this.enforceCap(now);
+    }
     attempts.push(now);
     this.buckets.set(key, attempts);
   }

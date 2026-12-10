@@ -818,4 +818,167 @@ describe('@doomsday/server integration', () => {
     const formJson = (await formRes.json()) as { error: { code: string } };
     expect(formJson.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
   });
+
+  it('prevents TOCTOU PIN race, WS cross-room leaks, prototype-key crashes, unconfigured/non-host TMDB abuse, and co-host stream clobbering', async () => {
+    const { srv, baseUrl } = await startTestServer({
+      isRender: true,
+      corsOrigin: 'https://puppet04.github.io',
+      tmdbApiKey: 'dummy-tmdb-key',
+    });
+    const wsUrl = baseUrl.replace('http://', 'ws://') + '/ws';
+
+    const rA = await apiJson<{
+      room: { code: string };
+      participant: { id: string };
+      token: string;
+      inviteKey: string;
+    }>(baseUrl, 'POST', '/api/rooms', {
+      body: { code: 'SECA', nickname: 'HostA', hostPin: '4829', requireInviteKey: true },
+    });
+    expect(rA.status).toBe(201);
+    expect(rA.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+
+    const guestA = await apiJson<{ token: string }>(baseUrl, 'POST', '/api/rooms/SECA/join', {
+      body: { nickname: 'GuestA', inviteKey: rA.body.inviteKey },
+    });
+    expect(guestA.status).toBe(200);
+
+    // Elevate a second Host to verify co-host stream exclusivity
+    const coHost = await apiJson<{ token: string }>(baseUrl, 'POST', '/api/rooms/SECA/join', {
+      body: { nickname: 'CoHost', hostPin: '4829' },
+    });
+    expect(coHost.status).toBe(200);
+
+    const rB = await apiJson<{ token: string }>(baseUrl, 'POST', '/api/rooms', {
+      body: { code: 'SECB', nickname: 'HostB', hostPin: '9173', requireInviteKey: true },
+    });
+    expect(rB.status).toBe(201);
+
+    // 1. Configured TMDB rejects Guest with 403 and deleted/non-existent token with 401
+    const guestTmdb = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/tmdb/search?q=Avengers',
+      { token: guestA.body.token }
+    );
+    expect(guestTmdb.status).toBe(403);
+    expect(guestTmdb.body.error.code).toBe('FORBIDDEN_HOST_ONLY');
+
+    const fakePidToken = signSessionToken(
+      { participantId: 'deleted-member', roomCode: 'SECA', iat: Date.now() },
+      srv.config.tokenSecret
+    );
+    const staleTmdb = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/tmdb/search?q=Avengers',
+      { token: fakePidToken }
+    );
+    expect(staleTmdb.status).toBe(401);
+
+    // 2. Import rejects Object.prototype key "toString" & duplicate movie IDs cleanly with 400 (never 500)
+    const exp = await apiJson<Record<string, unknown>>(baseUrl, 'GET', '/api/rooms/SECA/export', {
+      token: rA.body.token,
+    });
+    expect(exp.status).toBe(200);
+
+    const protoBackup = structuredClone(exp.body) as {
+      movies: Array<Record<string, unknown>>;
+      reviews: Record<string, unknown>;
+    };
+    protoBackup.movies[0]!.id = 'toString';
+    protoBackup.reviews = {
+      toString: [
+        { participantName: 'Bot', stars: 5, comment: 'x', hasSpoilers: false, updatedAt: Date.now() },
+      ],
+    };
+    const protoImport = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/SECA/import',
+      { token: rA.body.token, body: { backup: protoBackup } }
+    );
+    expect(protoImport.status).toBe(400);
+    expect(protoImport.body.error.code).toBe('INVALID_BACKUP');
+
+    const dupBackup = structuredClone(exp.body) as {
+      movies: Array<Record<string, unknown>>;
+    };
+    dupBackup.movies[1]!.id = dupBackup.movies[0]!.id;
+    const dupImport = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/SECA/import',
+      { token: rA.body.token, body: { backup: dupBackup } }
+    );
+    expect(dupImport.status).toBe(400);
+    expect(dupImport.body.error.code).toBe('INVALID_BACKUP');
+
+    // 3. TOCTOU parallel PIN burst under simulated async DB latency (<=5 tested, >=10 rate-limited)
+    const origGetPinHash = srv.repo.getHostPinHash.bind(srv.repo);
+    srv.repo.getHostPinHash = async (code: string) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return origGetPinHash(code);
+    };
+    const burst = await Promise.all(
+      Array.from({ length: 15 }, (_, idx) =>
+        apiJson(baseUrl, 'POST', '/api/rooms/SECA/host/auth', {
+          token: guestA.body.token,
+          body: { pin: String(1000 + idx) },
+        })
+      )
+    );
+    srv.repo.getHostPinHash = origGetPinHash;
+    const tested401 = burst.filter((r) => r.status === 401).length;
+    const blocked429 = burst.filter((r) => r.status === 429).length;
+    expect(tested401).toBeLessThanOrEqual(5);
+    expect(blocked429).toBeGreaterThanOrEqual(10);
+
+    // 4. WebSocket cross-room switch stops broadcasts from prior room
+    const ws = new WebSocket(wsUrl);
+    const events: Array<{ type: string; payload?: Record<string, unknown> }> = [];
+    ws.on('message', (raw) => events.push(JSON.parse(raw.toString())));
+    await new Promise<void>((res) => ws.once('open', () => res()));
+    ws.send(JSON.stringify({ type: 'room:subscribe', payload: { roomCode: 'SECA', token: guestA.body.token } }));
+    await new Promise((r) => setTimeout(r, 60));
+    ws.send(JSON.stringify({ type: 'room:subscribe', payload: { roomCode: 'SECB', token: rB.body.token } }));
+    await new Promise((r) => setTimeout(r, 60));
+    events.length = 0;
+
+    await apiJson(baseUrl, 'PATCH', '/api/rooms/SECA/settings', {
+      token: rA.body.token,
+      body: { title: 'SECA Private Title' },
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(events.some((e) => e.type === 'settings:updated')).toBe(false);
+    ws.close();
+
+    // 5. Co-host stream:start rejects without dropping Host 1's active stream
+    const wsH1 = new WebSocket(wsUrl);
+    const wsH2 = new WebSocket(wsUrl);
+    const h2Events: Array<{ type: string; payload?: Record<string, unknown> }> = [];
+    wsH2.on('message', (raw) => h2Events.push(JSON.parse(raw.toString())));
+    await Promise.all([
+      new Promise<void>((res) => wsH1.once('open', () => res())),
+      new Promise<void>((res) => wsH2.once('open', () => res())),
+    ]);
+    wsH1.send(JSON.stringify({ type: 'room:subscribe', payload: { roomCode: 'SECA', token: rA.body.token } }));
+    wsH2.send(JSON.stringify({ type: 'room:subscribe', payload: { roomCode: 'SECA', token: coHost.body.token } }));
+    await new Promise((r) => setTimeout(r, 60));
+
+    wsH1.send(JSON.stringify({ type: 'stream:start', payload: { quality: '720p30', hasAudio: true } }));
+    await new Promise((r) => setTimeout(r, 60));
+    wsH2.send(JSON.stringify({ type: 'stream:start', payload: { quality: '1080p30', hasAudio: false } }));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(
+      h2Events.some(
+        (e) =>
+          e.type === 'error' &&
+          e.payload?.code === 'VALIDATION_ERROR' &&
+          String(e.payload?.message ?? '').includes('HostA')
+      )
+    ).toBe(true);
+    wsH1.close();
+    wsH2.close();
+  });
 });

@@ -42,6 +42,7 @@ export function LiveStreamPanel() {
   } = useRoom();
 
   const [qualityChoice, setQualityChoice] = useState<StreamQuality>('720p30');
+  const [includeAudio, setIncludeAudio] = useState(true);
   const [starting, setStarting] = useState(false);
   const [showHostPreview, setShowHostPreview] = useState(true);
   const [showHostHelp, setShowHostHelp] = useState(false);
@@ -73,7 +74,12 @@ export function LiveStreamPanel() {
       void el
         .play()
         .then(() => setAutoplayBlocked(false))
-        .catch(() => setAutoplayBlocked(true));
+        .catch(() => {
+          el.muted = true;
+          setMuted(true);
+          setAutoplayBlocked(true);
+          void el.play().catch(() => {});
+        });
     } else {
       setAutoplayBlocked(false);
     }
@@ -98,13 +104,17 @@ export function LiveStreamPanel() {
     return null;
   }
 
+  const anotherHostStreaming = Boolean(
+    streamState?.active && streamState.hostParticipantId && streamState.hostParticipantId !== me?.id
+  );
+
   const handleStart = async () => {
     setStarting(true);
     try {
-      await startScreenShare(qualityChoice);
+      await startScreenShare(qualityChoice, includeAudio);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg && !/permission denied|notallowederror|aborted/i.test(msg)) {
+      if (msg && !/permission denied|notallowederror|user denied|cancel|dismiss|aborted/i.test(msg)) {
         showToast(msg, 'error');
       }
     } finally {
@@ -115,10 +125,10 @@ export function LiveStreamPanel() {
   const handleSwitch = async () => {
     setStarting(true);
     try {
-      await switchScreenShare(qualityChoice);
+      await switchScreenShare(qualityChoice, includeAudio);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg && !/permission denied|notallowederror|aborted/i.test(msg)) {
+      if (msg && !/permission denied|notallowederror|user denied|cancel|dismiss|aborted/i.test(msg)) {
         showToast(msg, 'error');
       }
     } finally {
@@ -161,7 +171,7 @@ export function LiveStreamPanel() {
       className="mb-5 rounded-2xl glass-panel border border-emerald-500/35 p-4 sm:p-5 shadow-2xl space-y-3"
     >
       {/* Host pre-broadcast setup */}
-      {me?.isHost && streamSetupOpen && !isBroadcasting && (
+      {me?.isHost && streamSetupOpen && !isBroadcasting && !anotherHostStreaming && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
@@ -214,6 +224,21 @@ export function LiveStreamPanel() {
               1080p • 30fps (Ideal para 1–3 pessoas)
             </button>
           </div>
+
+          <label className="inline-flex items-start gap-2.5 px-3 py-2 rounded-xl bg-obsidian-950/90 border border-slate-700 text-xs text-slate-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeAudio}
+              onChange={(e) => setIncludeAudio(e.target.checked)}
+              className="mt-0.5 accent-emerald-500"
+            />
+            <span>
+              <strong>Capturar áudio da guia</strong>{' '}
+              <span className="text-slate-400">
+                (Recomendado ao compartilhar uma Guia do navegador. Se escolher Janela/Tela inteira estando em call e der erro de áudio, o site transmite o vídeo automaticamente sem som.)
+              </span>
+            </span>
+          </label>
 
           <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-3 text-xs text-amber-100 space-y-1.5">
             <div className="flex items-start gap-2">

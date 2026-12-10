@@ -8,7 +8,10 @@ import {
 import type { ServerConfig } from '../config.js';
 import { AppError } from '../errors.js';
 import { searchTmdbTitles } from '../services/tmdbService.js';
-import { verifySessionToken } from '../services/authService.js';
+import {
+  SlidingWindowRateLimiter,
+  verifySessionToken,
+} from '../services/authService.js';
 import type { RoomRepository } from '../db/repository.js';
 import type { WsHub } from '../realtime/wsHub.js';
 
@@ -20,7 +23,8 @@ export function registerSystemRoutes(
     wsHub: WsHub;
   }
 ): void {
-  const { config } = deps;
+  const { config, repo, wsHub } = deps;
+  const tmdbLimiter = new SlidingWindowRateLimiter(30, 60_000);
 
   app.get('/api/health', async () => ({
     status: 'ok' as const,
@@ -46,6 +50,26 @@ export function registerSystemRoutes(
     const payload = verifySessionToken(token, config.tokenSecret);
     if (!payload) {
       throw new AppError('UNAUTHORIZED');
+    }
+
+    const participant = await repo.getParticipantById(
+      payload.roomCode,
+      payload.participantId,
+      wsHub.getOnlineParticipantIds(payload.roomCode)
+    );
+    if (!participant) {
+      throw new AppError('UNAUTHORIZED');
+    }
+
+    const rateKey = `${payload.roomCode}:${participant.id}`;
+    tmdbLimiter.assertAllowed(rateKey);
+    tmdbLimiter.recordAttempt(rateKey);
+
+    if (!config.tmdbApiKey || config.tmdbApiKey.trim().length === 0) {
+      throw new AppError('TMDB_NOT_CONFIGURED');
+    }
+    if (!participant.isHost) {
+      throw new AppError('FORBIDDEN_HOST_ONLY');
     }
 
     const queryParsed = TmdbSearchQuerySchema.safeParse(req.query);

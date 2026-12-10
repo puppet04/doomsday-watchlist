@@ -75,9 +75,11 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
     me,
     health,
     isSoloMode,
+    streamState,
     isBroadcasting,
     streamSetupOpen,
     setStreamSetupOpen,
+    joinScreenShare,
     hostLeave,
     rotateInviteKey,
     openVoting,
@@ -304,20 +306,33 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
       {/* Room Management Row */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/10">
         <div className="flex flex-wrap items-center gap-2">
-          {!isSoloMode && (
-            <button
-              type="button"
-              onClick={() => setStreamSetupOpen(!streamSetupOpen)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                isBroadcasting
-                  ? 'bg-red-500/20 border-red-400/50 text-red-200 hover:bg-red-500/30'
-                  : 'bg-obsidian-950 hover:bg-slate-800 border-emerald-500/40 text-emerald-300'
-              }`}
-            >
-              <MonitorPlay className="w-3.5 h-3.5" />
-              {isBroadcasting ? 'Transmissão ao Vivo' : 'Transmitir Tela'}
-            </button>
-          )}
+          {!isSoloMode && (() => {
+            const anotherHostStreaming = Boolean(
+              streamState?.active &&
+                streamState.hostParticipantId &&
+                streamState.hostParticipantId !== me?.id
+            );
+            return (
+              <button
+                type="button"
+                onClick={() =>
+                  anotherHostStreaming ? joinScreenShare() : setStreamSetupOpen(!streamSetupOpen)
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                  isBroadcasting
+                    ? 'bg-red-500/20 border-red-400/50 text-red-200 hover:bg-red-500/30'
+                    : 'bg-obsidian-950 hover:bg-slate-800 border-emerald-500/40 text-emerald-300'
+                }`}
+              >
+                <MonitorPlay className="w-3.5 h-3.5" />
+                {isBroadcasting
+                  ? 'Transmissão ao Vivo'
+                  : anotherHostStreaming
+                    ? 'Assistir Transmissão Ao Vivo'
+                    : 'Transmitir Tela'}
+              </button>
+            );
+          })()}
 
           {!isSoloMode && (
             <label

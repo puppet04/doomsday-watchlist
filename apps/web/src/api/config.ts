@@ -42,9 +42,22 @@ export function saveCustomApiUrl(url: string): void {
   }
 }
 
+export function isLocalDevHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '[::1]' ||
+    normalized === '::1'
+  );
+}
+
 export function resolveBackendConfig(): BackendEndpointConfig {
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const allowLocalOverride = isLocalDevHostname(hostname);
+
   let queryApi = '';
-  if (typeof window !== 'undefined') {
+  if (allowLocalOverride && typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     const paramVal = params.get('api');
     if (paramVal !== null) {
@@ -54,13 +67,12 @@ export function resolveBackendConfig(): BackendEndpointConfig {
         const normalized = normalizeOriginUrl(paramVal);
         if (normalized) {
           queryApi = normalized;
-          saveCustomApiUrl(normalized);
         }
       }
     }
   }
 
-  const savedApi = normalizeOriginUrl(getSavedCustomApiUrl());
+  const savedApi = allowLocalOverride ? normalizeOriginUrl(getSavedCustomApiUrl()) : '';
   const envApi = normalizeOriginUrl(import.meta.env.VITE_API_URL ?? '');
   const chosenApi = queryApi || savedApi || envApi;
 
