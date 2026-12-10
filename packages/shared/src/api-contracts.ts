@@ -174,6 +174,23 @@ export type TmdbSearchResponse = z.infer<typeof TmdbSearchResponseSchema>;
 // 4–8. Room Lifecycle & Participant Profile
 // =============================================================================
 
+// 3b. GET /api/rooms
+export const RoomSummarySchema = z.object({
+  code: RoomCodeSchema,
+  title: z.string(),
+  participantCount: z.number().int().nonnegative(),
+  onlineCount: z.number().int().nonnegative(),
+  watchedCount: z.number().int().nonnegative(),
+  totalMovies: z.number().int().nonnegative(),
+  updatedAt: z.number(),
+});
+export type RoomSummary = z.infer<typeof RoomSummarySchema>;
+
+export const ListRoomsResponseSchema = z.object({
+  rooms: z.array(RoomSummarySchema),
+});
+export type ListRoomsResponse = z.infer<typeof ListRoomsResponseSchema>;
+
 // 4. POST /api/rooms
 export const CreateRoomRequestSchema = z.object({
   code: RoomCodeSchema.optional(),

@@ -10,7 +10,6 @@ import { HostPanel } from './features/host/HostPanel';
 import { LobbyModal } from './features/lobby/LobbyModal';
 import { FilterBar, type SortOrder } from './features/marathon/FilterBar';
 import { HeroSection } from './features/marathon/HeroSection';
-import { LokiTracker } from './features/marathon/LokiTracker';
 import { MovieCard } from './features/marathon/MovieCard';
 import { ProgressDashboard } from './features/marathon/ProgressDashboard';
 import { SlidesView } from './features/marathon/SlidesView';
@@ -91,7 +90,6 @@ function WatchlistAppShell() {
           <ProgressDashboard />
           <VotingBanner />
           <FloatingReactions />
-          <LokiTracker />
           <FilterBar
             universeFilter={universeFilter}
             onUniverseChange={setUniverseFilter}

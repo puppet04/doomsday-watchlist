@@ -20,6 +20,7 @@ import {
   type RoomBackupPayload,
   type RoomSettings,
   type RoomSnapshot,
+  type RoomSummary,
   type SpotlightState,
   type UniverseAverage,
   type VoteTallyItem,
@@ -458,17 +459,68 @@ export class RoomRepository {
     executor: DbExecutor,
     roomCode: string,
     viewerParticipantId: string | null,
-    onlineIds: ReadonlySet<string>
+    onlineIds: ReadonlySet<string>,
+    parallel = false
   ): Promise<RoomSnapshot> {
     const room = await this.requireRoom(executor, roomCode);
-    const movies = await this.loadRoomMovies(executor, roomCode);
-    const watched = await this.loadWatchedMap(executor, roomCode);
-    const lokiEpisodes = await this.loadLokiEpisodes(executor, roomCode);
-    const seenBefore = await this.loadSeenBeforeMap(executor, roomCode);
-    const participantRows = await executor.queryAll<ParticipantRow>(
-      'SELECT * FROM participants WHERE room_code = ? ORDER BY created_at ASC',
-      [roomCode]
-    );
+    let movies: MovieItem[];
+    let watched: Record<string, WatchedEntry>;
+    let lokiEpisodes: Record<string, boolean>;
+    let seenBefore: Record<string, string[]>;
+    let participantRows: ParticipantRow[];
+    let watchSessionRow: WatchSessionRow | undefined;
+    let reviews: Record<string, Review[]>;
+    let activityRows: ActivityRow[];
+
+    if (parallel) {
+      [
+        movies,
+        watched,
+        lokiEpisodes,
+        seenBefore,
+        participantRows,
+        watchSessionRow,
+        reviews,
+        activityRows,
+      ] = await Promise.all([
+        this.loadRoomMovies(executor, roomCode),
+        this.loadWatchedMap(executor, roomCode),
+        this.loadLokiEpisodes(executor, roomCode),
+        this.loadSeenBeforeMap(executor, roomCode),
+        executor.queryAll<ParticipantRow>(
+          'SELECT * FROM participants WHERE room_code = ? ORDER BY created_at ASC',
+          [roomCode]
+        ),
+        executor.queryOne<WatchSessionRow>(
+          'SELECT * FROM watch_sessions WHERE room_code = ?',
+          [roomCode]
+        ),
+        this.loadReviewsByMovie(executor, roomCode),
+        executor.queryAll<ActivityRow>(
+          'SELECT * FROM activity_events WHERE room_code = ? ORDER BY created_at DESC, id DESC LIMIT 50',
+          [roomCode]
+        ),
+      ]);
+    } else {
+      movies = await this.loadRoomMovies(executor, roomCode);
+      watched = await this.loadWatchedMap(executor, roomCode);
+      lokiEpisodes = await this.loadLokiEpisodes(executor, roomCode);
+      seenBefore = await this.loadSeenBeforeMap(executor, roomCode);
+      participantRows = await executor.queryAll<ParticipantRow>(
+        'SELECT * FROM participants WHERE room_code = ? ORDER BY created_at ASC',
+        [roomCode]
+      );
+      watchSessionRow = await executor.queryOne<WatchSessionRow>(
+        'SELECT * FROM watch_sessions WHERE room_code = ?',
+        [roomCode]
+      );
+      reviews = await this.loadReviewsByMovie(executor, roomCode);
+      activityRows = await executor.queryAll<ActivityRow>(
+        'SELECT * FROM activity_events WHERE room_code = ? ORDER BY created_at DESC, id DESC LIMIT 50',
+        [roomCode]
+      );
+    }
+
     const participants = participantRows.map((row) => mapParticipantRow(row, onlineIds));
     const voting = await this.buildVotingState(
       executor,
@@ -477,15 +529,6 @@ export class RoomRepository {
       watched,
       participants,
       viewerParticipantId
-    );
-    const watchSessionRow = await executor.queryOne<WatchSessionRow>(
-      'SELECT * FROM watch_sessions WHERE room_code = ?',
-      [roomCode]
-    );
-    const reviews = await this.loadReviewsByMovie(executor, roomCode);
-    const activityRows = await executor.queryAll<ActivityRow>(
-      'SELECT * FROM activity_events WHERE room_code = ? ORDER BY created_at DESC, id DESC LIMIT 50',
-      [roomCode]
     );
 
     return {
@@ -530,7 +573,42 @@ export class RoomRepository {
     viewerParticipantId: string | null,
     onlineIds: ReadonlySet<string>
   ): Promise<RoomSnapshot> {
-    return this.buildRoomSnapshot(this.db, roomCode, viewerParticipantId, onlineIds);
+    return this.buildRoomSnapshot(this.db, roomCode, viewerParticipantId, onlineIds, true);
+  }
+
+  async listRooms(
+    getOnlineCount: (code: string) => number,
+    limit = 25
+  ): Promise<RoomSummary[]> {
+    const rows = await this.db.queryAll<{
+      code: string;
+      title: string;
+      updated_at: number;
+      participant_count: number;
+      watched_count: number;
+      total_movies: number;
+    }>(
+      `SELECT
+         r.code,
+         r.title,
+         r.updated_at,
+         (SELECT COUNT(*) FROM participants p WHERE p.room_code = r.code) AS participant_count,
+         (SELECT COUNT(*) FROM watched_items w WHERE w.room_code = r.code) AS watched_count,
+         (SELECT COUNT(*) FROM room_movies m WHERE m.room_code = r.code) AS total_movies
+       FROM rooms r
+       ORDER BY r.updated_at DESC
+       LIMIT ?`,
+      [limit]
+    );
+    return rows.map((row) => ({
+      code: row.code,
+      title: row.title,
+      participantCount: Number(row.participant_count ?? 0),
+      onlineCount: getOnlineCount(row.code),
+      watchedCount: Number(row.watched_count ?? 0),
+      totalMovies: Number(row.total_movies ?? 0),
+      updatedAt: Number(row.updated_at),
+    }));
   }
 
   async createRoom(
@@ -547,6 +625,7 @@ export class RoomRepository {
     const pinHash = hashHostPin(input.hostPin);
     const avatarColor = input.avatarColor ?? randomAvatarColor();
     const targetDate = input.targetDate ?? DEFAULT_TARGET_DATE;
+    const roomTitle = 'Maratona Vingadores: Doomsday';
 
     return this.db.transaction(async (tx) => {
       let roomCode = input.code ? sanitizeRoomCode(input.code) : '';
@@ -576,7 +655,7 @@ export class RoomRepository {
           spotlight_active, spotlight_movie_id, spotlight_host_id, spotlight_updated_at,
           created_at, updated_at
         ) VALUES (?, ?, ?, 1, 0, 0, ?, 'full', 'closed', 0, NULL, '[]', 0, NULL, NULL, 0, ?, ?)`,
-        [roomCode, 'Maratona Vingadores: Doomsday', pinHash, targetDate, now, now]
+        [roomCode, roomTitle, pinHash, targetDate, now, now]
       );
 
       const participantId = crypto.randomUUID();
@@ -586,58 +665,138 @@ export class RoomRepository {
         [participantId, roomCode, input.nickname, avatarColor, now, now]
       );
 
-      for (let i = 0; i < DOOMSDAY_CATALOG.length; i++) {
-        const m = DOOMSDAY_CATALOG[i]!;
+      if (DOOMSDAY_CATALOG.length > 0) {
+        const moviePlaceholders = DOOMSDAY_CATALOG.map(
+          () => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).join(', ');
+        const movieParams = DOOMSDAY_CATALOG.flatMap((m, i) => [
+          roomCode,
+          m.id,
+          m.order,
+          m.title,
+          m.shortTitle,
+          m.year,
+          m.minutes,
+          m.shortMinutes ?? null,
+          m.isLoki ? 1 : 0,
+          0,
+          m.universe,
+          m.description,
+          m.posterUrl,
+          m.tmdbId ?? null,
+          m.mediaType ?? null,
+          JSON.stringify(m.palette),
+          m.icon,
+          i,
+        ]);
         await tx.execute(
           `INSERT INTO room_movies (
             room_code, id, order_str, title, short_title, year, minutes, short_minutes,
             is_loki, is_custom, universe, description, poster_url, tmdb_id, media_type,
             palette_json, icon, sort_index
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            roomCode,
-            m.id,
-            m.order,
-            m.title,
-            m.shortTitle,
-            m.year,
-            m.minutes,
-            m.shortMinutes ?? null,
-            m.isLoki ? 1 : 0,
-            0,
-            m.universe,
-            m.description,
-            m.posterUrl,
-            m.tmdbId ?? null,
-            m.mediaType ?? null,
-            JSON.stringify(m.palette),
-            m.icon,
-            i,
-          ]
+          ) VALUES ${moviePlaceholders}`,
+          movieParams
         );
       }
 
-      for (const ep of LOKI_EPISODES) {
+      if (LOKI_EPISODES.length > 0) {
+        const epPlaceholders = LOKI_EPISODES.map(() => '(?, ?, 0)').join(', ');
+        const epParams = LOKI_EPISODES.flatMap((ep) => [roomCode, ep.id]);
         await tx.execute(
-          'INSERT INTO loki_episodes (room_code, episode_id, watched) VALUES (?, ?, 0)',
-          [roomCode, ep.id]
+          `INSERT INTO loki_episodes (room_code, episode_id, watched) VALUES ${epPlaceholders}`,
+          epParams
         );
       }
 
-      await this.appendActivity(
-        tx,
-        roomCode,
-        'room_created',
-        input.nickname,
-        `${input.nickname} criou a sala ${roomCode} como Host.`,
-        null,
-        now
+      const activityId = crypto.randomUUID();
+      const activitySummary = `${input.nickname} criou a sala ${roomCode} como Host.`.slice(0, 240);
+      await tx.execute(
+        `INSERT INTO activity_events (id, room_code, type, actor_name, summary, movie_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [activityId, roomCode, 'room_created', input.nickname, activitySummary, null, now]
       );
 
-      const effectiveOnline = new Set(onlineIds);
-      effectiveOnline.add(participantId);
-      const room = await this.buildRoomSnapshot(tx, roomCode, participantId, effectiveOnline);
-      const participant = room.participants.find((p) => p.id === participantId)!;
+      const lokiEpisodes: Record<string, boolean> = {};
+      for (const ep of LOKI_EPISODES) {
+        lokiEpisodes[ep.id] = false;
+      }
+
+      const movies: MovieItem[] = DOOMSDAY_CATALOG.map((m) => ({
+        id: m.id,
+        order: m.order,
+        title: m.title,
+        shortTitle: m.shortTitle,
+        year: m.year,
+        minutes: m.minutes,
+        ...(m.shortMinutes !== undefined ? { shortMinutes: m.shortMinutes } : {}),
+        ...(m.isLoki ? { isLoki: true } : {}),
+        isCustom: false,
+        universe: m.universe,
+        description: m.description,
+        posterUrl: m.posterUrl ?? null,
+        ...(m.tmdbId !== undefined ? { tmdbId: m.tmdbId } : {}),
+        ...(m.mediaType !== undefined ? { mediaType: m.mediaType } : {}),
+        palette: m.palette,
+        icon: m.icon,
+      }));
+
+      const participant: Participant = {
+        id: participantId,
+        nickname: input.nickname,
+        avatarColor,
+        isHost: true,
+        online: onlineIds.has(participantId) || true,
+        lastSeenAt: now,
+      };
+
+      const room: RoomSnapshot = {
+        code: roomCode,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        settings: {
+          title: roomTitle,
+          lockProgress: false,
+          blindVoting: false,
+          targetDate,
+        },
+        lokiMode: 'full',
+        lokiEpisodes,
+        movies,
+        watched: {},
+        seenBefore: {},
+        voting: {
+          status: 'closed',
+          blind: false,
+          totalVotes: 0,
+          votedParticipantIds: [],
+          votedParticipantNames: [],
+          myVotedMovieId: null,
+          winnerMovieId: null,
+          tiedMovieIds: [],
+          tallies: [],
+        },
+        watchSession: null,
+        spotlight: {
+          active: false,
+          movieId: null,
+          hostParticipantId: null,
+          updatedAt: 0,
+        },
+        reviews: {},
+        participants: [participant],
+        activity: [
+          {
+            id: activityId,
+            type: 'room_created',
+            actorName: input.nickname,
+            summary: activitySummary,
+            movieId: null,
+            createdAt: now,
+          },
+        ],
+      };
+
       return { room, participant };
     });
   }
@@ -667,17 +826,17 @@ export class RoomRepository {
     onlineIds: ReadonlySet<string>
   ): Promise<{ room: RoomSnapshot; participant: Participant; joinedNew: boolean }> {
     const now = Date.now();
-    return this.db.transaction(async (tx) => {
+    const { participantId, joinedNew } = await this.db.transaction(async (tx) => {
       await this.requireRoom(tx, code);
 
-      let participantId = '';
-      let joinedNew = true;
+      let pid = '';
+      let isNew = true;
 
       if (input.resumeParticipantId) {
         const existing = await this.findParticipant(tx, code, input.resumeParticipantId);
         if (existing) {
-          participantId = existing.id;
-          joinedNew = false;
+          pid = existing.id;
+          isNew = false;
           await tx.execute(
             `UPDATE participants SET nickname = ?, avatar_color = ?, last_seen_at = ?
              WHERE room_code = ? AND id = ?`,
@@ -686,19 +845,19 @@ export class RoomRepository {
               input.avatarColor ?? existing.avatar_color,
               now,
               code,
-              participantId,
+              pid,
             ]
           );
         }
       }
 
-      if (!participantId) {
-        participantId = crypto.randomUUID();
+      if (!pid) {
+        pid = crypto.randomUUID();
         const avatarColor = input.avatarColor ?? randomAvatarColor();
         await tx.execute(
           `INSERT INTO participants (id, room_code, nickname, avatar_color, is_host, last_seen_at, created_at)
            VALUES (?, ?, ?, ?, 0, ?, ?)`,
-          [participantId, code, input.nickname, avatarColor, now, now]
+          [pid, code, input.nickname, avatarColor, now, now]
         );
         await this.appendActivity(
           tx,
@@ -711,12 +870,14 @@ export class RoomRepository {
         );
       }
 
-      const effectiveOnline = new Set(onlineIds);
-      effectiveOnline.add(participantId);
-      const room = await this.buildRoomSnapshot(tx, code, participantId, effectiveOnline);
-      const participant = room.participants.find((p) => p.id === participantId)!;
-      return { room, participant, joinedNew };
+      return { participantId: pid, joinedNew: isNew };
     });
+
+    const effectiveOnline = new Set(onlineIds);
+    effectiveOnline.add(participantId);
+    const room = await this.getSnapshot(code, participantId, effectiveOnline);
+    const participant = room.participants.find((p) => p.id === participantId)!;
+    return { room, participant, joinedNew };
   }
 
   async getParticipantById(

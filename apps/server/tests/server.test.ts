@@ -124,6 +124,29 @@ describe('@doomsday/server integration', () => {
     );
     expect(c1.status).toBe(201);
 
+    const listed = await apiJson<{
+      rooms: Array<{
+        code: string;
+        title: string;
+        participantCount: number;
+        onlineCount: number;
+        watchedCount: number;
+        totalMovies: number;
+        updatedAt: number;
+      }>;
+    }>(baseUrl, 'GET', '/api/rooms');
+    expect(listed.status).toBe(200);
+    const listedRoom = listed.body.rooms.find((r) => r.code === 'ROOM-1');
+    expect(listedRoom).toBeTruthy();
+    expect(listedRoom?.participantCount).toBe(1);
+    expect(listedRoom?.watchedCount).toBe(0);
+    expect(listedRoom?.totalMovies).toBe(13);
+    const listedSerialized = JSON.stringify(listed.body).toLowerCase();
+    expect(listedSerialized).not.toContain('hostpin');
+    expect(listedSerialized).not.toContain('hash');
+    expect(listedSerialized).not.toContain('token');
+    expect(listedSerialized).not.toContain('secret');
+
     const dup = await apiJson<{ error: { code: string } }>(baseUrl, 'POST', '/api/rooms', {
       body: { code: 'room-1', nickname: 'Other', hostPin: '1234' },
     });

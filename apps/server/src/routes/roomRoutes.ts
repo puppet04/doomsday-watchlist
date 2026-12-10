@@ -37,6 +37,12 @@ export function registerRoomRoutes(
 ): void {
   const { config, repo, wsHub, pinLimiter } = deps;
 
+  // 3b. GET /api/rooms
+  app.get('/api/rooms', async () => {
+    const rooms = await repo.listRooms((code) => wsHub.getOnlineCount(code));
+    return { rooms };
+  });
+
   // 4. POST /api/rooms
   app.post('/api/rooms', async (req, reply) => {
     const parsed = CreateRoomRequestSchema.safeParse(req.body);

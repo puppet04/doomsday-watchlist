@@ -21,6 +21,7 @@ import {
   type Review,
   type RoomBackupPayload,
   type RoomSnapshot,
+  type RoomSummary,
   type TmdbSearchResult,
   type UpdateSettingsRequest,
   type WsServerEvent,
@@ -160,7 +161,10 @@ interface RoomContextValue {
   bootstrapping: boolean;
   endpointConfig: BackendEndpointConfig;
   health: HealthResponse | null;
+  checkingBackend: boolean;
   backendReachable: boolean;
+  availableRooms: RoomSummary[];
+  loadingRooms: boolean;
   isSoloMode: boolean;
   room: RoomSnapshot | null;
   me: Participant | null;
@@ -191,6 +195,8 @@ interface RoomContextValue {
   setActiveReviewMovieId: (movieId: string | null) => void;
   showToast: (message: string, tone?: ToastItem['tone']) => void;
   updateBackendApiUrl: (url: string) => Promise<boolean>;
+  refreshAvailableRooms: () => Promise<void>;
+  retryBackendCheck: () => Promise<boolean>;
   createRoom: (input: {
     code?: string;
     nickname: string;
@@ -271,7 +277,12 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     return isSoloModeSavedActive();
   });
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [checkingBackend, setCheckingBackend] = useState<boolean>(
+    !endpointConfig.isStaticWithoutBackend
+  );
   const [backendReachable, setBackendReachable] = useState(false);
+  const [availableRooms, setAvailableRooms] = useState<RoomSummary[]>([]);
+  const [loadingRooms, setLoadingRooms] = useState(false);
   const [isSoloMode, setIsSoloMode] = useState(false);
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [participantId, setParticipantId] = useState<string | null>(null);
@@ -654,8 +665,9 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       let probedHealth: HealthResponse | null = null;
 
       if (!endpointConfig.isStaticWithoutBackend) {
+        setCheckingBackend(true);
         try {
-          probedHealth = await http.getHealth(3_500);
+          probedHealth = await http.getHealth(20_000);
           reachable = probedHealth.status === 'ok';
         } catch {
           reachable = false;
@@ -665,6 +677,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       setHealth(probedHealth);
       setBackendReachable(reachable);
+      setCheckingBackend(false);
 
       if (reachable) {
         const candidateCode =
@@ -741,15 +754,58 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     };
   }, [endpointConfig.isStaticWithoutBackend, http]);
 
+  const refreshAvailableRooms = useCallback(async () => {
+    if (endpointConfig.isStaticWithoutBackend) {
+      setAvailableRooms([]);
+      return;
+    }
+    setLoadingRooms(true);
+    try {
+      const res = await http.listRooms();
+      setAvailableRooms(res.rooms);
+    } catch {
+      // ignore transient room list errors
+    } finally {
+      setLoadingRooms(false);
+    }
+  }, [endpointConfig.isStaticWithoutBackend, http]);
+
+  useEffect(() => {
+    if (!lobbyOpen || !backendReachable || endpointConfig.isStaticWithoutBackend) return;
+    void refreshAvailableRooms();
+  }, [backendReachable, endpointConfig.isStaticWithoutBackend, lobbyOpen, refreshAvailableRooms]);
+
+  const retryBackendCheck = useCallback(async (): Promise<boolean> => {
+    if (endpointConfig.isStaticWithoutBackend) return false;
+    setCheckingBackend(true);
+    try {
+      const h = await http.getHealth(20_000);
+      const reachable = h.status === 'ok';
+      setHealth(h);
+      setBackendReachable(reachable);
+      if (reachable) {
+        void refreshAvailableRooms();
+      }
+      return reachable;
+    } catch {
+      setHealth(null);
+      setBackendReachable(false);
+      return false;
+    } finally {
+      setCheckingBackend(false);
+    }
+  }, [endpointConfig.isStaticWithoutBackend, http, refreshAvailableRooms]);
+
   const updateBackendApiUrl = useCallback(
     async (rawUrl: string): Promise<boolean> => {
       saveCustomApiUrl(rawUrl);
       const next = resolveBackendConfig();
       setEndpointConfig(next);
       if (!next.isStaticWithoutBackend) {
+        setCheckingBackend(true);
         try {
           const probe = new HttpClient(next.apiBaseUrl);
-          const h = await probe.getHealth(3_500);
+          const h = await probe.getHealth(20_000);
           setHealth(h);
           setBackendReachable(true);
           showToast('Servidor conectado!', 'success');
@@ -759,6 +815,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
           setBackendReachable(false);
           showToast('Não foi possível conectar nesse endereço.', 'error');
           return false;
+        } finally {
+          setCheckingBackend(false);
         }
       }
       return false;
@@ -773,6 +831,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         nickname: input.nickname.trim(),
         hostPin: input.hostPin.trim(),
       });
+      setBackendReachable(true);
+      setCheckingBackend(false);
       setIsSoloMode(false);
       setSoloModeSavedActive(false);
       saveStoredSession({
@@ -802,6 +862,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         nickname: input.nickname.trim(),
         ...(existingSession?.token ? { resumeToken: existingSession.token } : {}),
       });
+      setBackendReachable(true);
+      setCheckingBackend(false);
       setIsSoloMode(false);
       setSoloModeSavedActive(false);
       saveStoredSession({
@@ -1685,7 +1747,10 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     bootstrapping,
     endpointConfig,
     health,
+    checkingBackend,
     backendReachable,
+    availableRooms,
+    loadingRooms,
     isSoloMode,
     room,
     me,
@@ -1716,6 +1781,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     setActiveReviewMovieId,
     showToast,
     updateBackendApiUrl,
+    refreshAvailableRooms,
+    retryBackendCheck,
     createRoom,
     joinRoom,
     enterSoloMode,

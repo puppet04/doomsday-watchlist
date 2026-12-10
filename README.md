@@ -17,7 +17,7 @@
 
 Este projeto nasceu com uma ideia simples: transformar a maratona de preparação para **Vingadores: Doomsday** com os amigos em call (Discord / WhatsApp / Meet) em uma experiência **interativa, sincronizada e sem burocracia**.
 
-Em vez de listas estáticas ou planilhas compartilhadas, a aplicação entrega salas colaborativas ao vivo com votação secreta, contagem regressiva sincronizada para dar `PLAY!` junto, painel exclusivo para o Host da call, acompanhamento proporcional dos episódios de *Loki* e persistência em nuvem que nunca perde o histórico do grupo.
+Em vez de listas estáticas ou planilhas compartilhadas, a aplicação entrega salas colaborativas ao vivo com votação secreta, contagem regressiva sincronizada para dar `PLAY!` junto, painel exclusivo para o Host da call e persistência em nuvem que nunca perde o histórico do grupo.
 
 ---
 
@@ -28,7 +28,7 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 1. **Abra o site:** acesse **[puppet04.github.io/doomsday-watchlist](https://puppet04.github.io/doomsday-watchlist/)**.
 2. **Crie uma sala:** na aba **Criar Sala**, escolha seu apelido e defina um **PIN do Host** (4 a 6 dígitos) para controlar a votação, os filmes extras e o modo apresentação.
 3. **Chame a galera:** clique em **Copiar Convite** no topo da tela e envie o link (`?sala=CODIGO`) na call. Seus amigos entram direto só colocando o apelido.
-4. **Assistam juntos:** votem no próximo filme, cliquem em **"🍿 Tô pronto!"**, sincronizem a contagem **`3, 2, 1, PLAY!`** e avaliem ao final — ou use o **Modo Solo / Demo** para navegar offline salvando no próprio navegador (`localStorage`).
+4. **Assistam juntos:** votem no próximo filme, cliquem em **"🍿 Tô pronto!"**, sincronizem a contagem **`3, 2, 1, PLAY!`** e avaliem ao final.
 
 > **Nota sobre o plano gratuito do servidor:** como o backend roda gratuitamente no Render, após ~15 minutos sem uso o container hiberna. O **primeiro carregamento** após um tempo parado pode levar cerca de **30 a 50 segundos** para acordar; depois disso, tudo roda em tempo real e **nenhum dado é perdido** (tudo fica salvo em nuvem no banco Turso).
 
@@ -37,9 +37,8 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 ## Principais Funcionalidades
 
 ### Catálogo, Pôsteres & Progresso
-- **13 títulos curados** divididos nos **4 universos da saga**: `Terra-616`, `Terra-10005`, `Terra-828` e `Multiverso / AVT`.
+- **13 títulos curados** (`36h 40min` no total, incluindo filmes e as duas temporadas completas de *Loki*) divididos nos **4 universos da saga**: `Terra-616`, `Terra-10005`, `Terra-828` e `Multiverso / AVT`.
 - **Pôsteres oficiais via TMDB CDN** com fallback automático para **13 pôsteres exclusivos em SVG inline** caso a rede ou CDN esteja bloqueada.
-- **Guia Loki (T1 & T2) proporcional:** alterne entre o modo **Completo (`12 eps` — total `36h 40min`)** e o modo **Enxuto (`5 eps-chave` — total `31h 00min`)**, recalculando automaticamente a barra de progresso e o ritmo sugerido até a estreia em Brasília.
 - **Controle pessoal vs. grupo:** marcação coletiva (`Assistido`) independente da tag pessoal **`Já vi antes`**, filtros por universo/status, busca por título e ordenação por nota ou duração.
 
 ### Votação ao Vivo & Watch Party para Call

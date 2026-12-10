@@ -17,6 +17,7 @@ import type {
   ImportRoomResponse,
   JoinRoomRequest,
   JoinRoomResponse,
+  ListRoomsResponse,
   PlaybackWatchSessionRequest,
   ReviewMutationResponse,
   RoomBackupPayload,
@@ -71,12 +72,29 @@ export class HttpClient {
       headers['Content-Type'] = 'application/json';
     }
 
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 8_000),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 45_000),
+      });
+    } catch (err) {
+      const name = (err as { name?: string } | null)?.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        throw new ApiClientError(
+          408,
+          'NETWORK_ERROR',
+          'Tempo esgotado ao conectar no servidor. Ele pode estar acordando — tente novamente em alguns segundos.'
+        );
+      }
+      throw new ApiClientError(
+        0,
+        'NETWORK_ERROR',
+        'Não foi possível conectar ao servidor no momento. Tente novamente em instantes.'
+      );
+    }
 
     const text = await res.text();
     let parsed: unknown = null;
@@ -98,7 +116,7 @@ export class HttpClient {
     return parsed as T;
   }
 
-  getHealth(timeoutMs = 3_500): Promise<HealthResponse> {
+  getHealth(timeoutMs = 20_000): Promise<HealthResponse> {
     return this.request<HealthResponse>('GET', '/api/health', { timeoutMs });
   }
 
@@ -112,6 +130,10 @@ export class HttpClient {
       `/api/tmdb/search?q=${encodeURIComponent(query)}`,
       { token }
     );
+  }
+
+  listRooms(): Promise<ListRoomsResponse> {
+    return this.request<ListRoomsResponse>('GET', '/api/rooms');
   }
 
   createRoom(input: CreateRoomRequest): Promise<CreateRoomResponse> {
