@@ -64,7 +64,7 @@ flowchart LR
     FE -->|REST API + WebSockets| BE["Backend Node 22 + Fastify 5 (Docker no Render)"]
     BE -->|"SQL Persistente (@libsql/client)"| DB["Banco Turso / libSQL (Zero-Reset na Nuvem)"]
     BE -->|SQLite WAL Local| LDB["SQLite Local (Dev / Túnel)"]
-    BE -.->|"Busca Opcional (TMDB_API_KEY)"| TMDBAPI["TMDB REST API"]
+    BE -.->|"Busca Opcional"| TMDBAPI["TMDB REST API"]
     U -.->|"Pôsteres w500 (ou Fallback SVG)"| TMDBCDN["TMDB Image CDN"]
 ```
 
@@ -76,10 +76,10 @@ doomsday-watchlist/
 ├── apps/server/           # API REST Fastify 5, hub WebSocket, autenticação scrypt/HMAC e DB Turso/SQLite
 ├── apps/web/              # Interface React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + fallback Solo
 ├── tests/e2e/             # Suíte Playwright E2E multi-browser (Tier 1 e Tier 2)
-├── scripts/tunnel.mjs     # Túnel rápido opcional via Cloudflare para rodar direto do PC na call
-├── .github/workflows/     # Build e deploy automático do frontend para o GitHub Pages (pages.yml)
+├── scripts/tunnel.mjs     # Túnel opcional para hospedagem pontual via Cloudflare
+├── .github/workflows/     # Build e publicação automática do frontend no GitHub Pages (pages.yml)
 ├── Dockerfile             # Empacotamento multi-stage pronto para produção
-└── render.yaml            # Blueprint 1-clique para deploy gratuito no Render
+└── render.yaml            # Configuração de deploy no Render
 ```
 
 ---
@@ -91,7 +91,7 @@ doomsday-watchlist/
 | **Frontend** | React 19, TypeScript 5.9, Vite 8, Tailwind CSS v4, Lucide React, Canvas Confetti, Web Audio API | Interface responsiva (até 320px), modo Grade/Slides, áudio na contagem e modo Solo (`localStorage`). |
 | **Backend & Realtime** | Node.js 22, Fastify 5, `@fastify/websocket` (`ws`), `@fastify/cors`, `@fastify/static`, Zod | API REST tipada, broadcast em tempo real por sala, rate limiting e proteção de rotas do Host. |
 | **Banco de Dados** | Turso (`@libsql/client`), SQLite WAL (`better-sqlite3`) | Persistência gratuita em nuvem no Render (sem resetar dados) e banco local rápido para desenvolvimento. |
-| **Mídia & APIs Externas** | TMDB Image CDN (`image.tmdb.org`), API REST do TMDB (opcional via `TMDB_API_KEY`) | Pôsteres oficiais em alta resolução com fallback SVG automático e busca opcional de filmes extras. |
+| **Mídia & APIs Externas** | TMDB Image CDN (`image.tmdb.org`), API REST do TMDB (busca opcional de títulos extras) | Pôsteres oficiais em alta resolução com fallback SVG automático e busca opcional de filmes extras. |
 | **Infraestrutura & Deploy** | GitHub Pages, GitHub Actions, Render (Docker Blueprint), Cloudflare Tunnel (`cloudflared`) | Hospedagem 100% gratuita para frontend + backend + banco em nuvem, sem custos fixos. |
 | **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **39 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS e fallback offline. |
 
@@ -108,61 +108,6 @@ doomsday-watchlist/
 - **Sessões assinadas por sala:** tokens `HMAC-SHA256` validados em comparação canônica em tempo constante tanto no REST quanto no primeiro frame WebSocket (sobrevive a recarregamentos `F5`).
 - **Blind Voting real:** os votos ficam isolados no backend e a API omite `tallies` e escolhas individuais até a transição oficial de revelação.
 - **Neutralização de XSS e sanitização:** validação rigorosa via **Zod** em todas as entradas, bloqueio de URLs `javascript:` e sanitização recursiva no export JSON (zero vazamento de tokens ou hashes).
-
----
-
-## Rodando Localmente & Testes
-
-Pré-requisito: **Node.js `>= 22.12.0`**.
-
-```bash
-# 1. Clonar e instalar dependências
-git clone https://github.com/puppet04/doomsday-watchlist.git
-cd doomsday-watchlist
-npm install
-
-# 2. Subir em modo desenvolvimento (Front Vite :5173 + Back API/WS :3000)
-npm run dev
-```
-
-Para rodar em modo produção local (servidor único com SQLite persistente em `./data/doomsday.sqlite`):
-
-```bash
-npm run build
-npm start
-```
-
-Para abrir um link público temporário direto do seu PC na noite da call (requer `cloudflared`):
-
-```bash
-npm run build
-npm run tunnel
-```
-
-### Verificação e Suítes Automatizadas
-
-```bash
-# Checagem de tipos TypeScript + testes unitários/integração (39 testes)
-npm run typecheck
-npm test
-
-# Suíte Playwright E2E completa (73 testes: Tier 1 = 36, Tier 2 = 37)
-npm --prefix tests/e2e install
-npx --prefix tests/e2e playwright install chromium
-npm --prefix tests/e2e run test:tier1
-npm --prefix tests/e2e run test:tier2
-```
-
----
-
-<details>
-<summary><strong>Deploy 100% Gratuito na Nuvem (Turso + Render + GitHub Pages)</strong></summary>
-
-1. **Banco gratuito no Turso:** crie uma conta em [turso.tech](https://turso.tech), gere o banco `doomsday-watchlist` e copie `TURSO_DATABASE_URL` (`libsql://...`) e `TURSO_AUTH_TOKEN`.
-2. **Backend grátis no Render (`render.yaml`):** em [render.com](https://render.com), acesse **New → Blueprint**, conecte o repositório e preencha `TURSO_DATABASE_URL` e `TURSO_AUTH_TOKEN` (e, se desejar, `TMDB_API_KEY`).
-3. **Frontend grátis no GitHub Pages (`.github/workflows/pages.yml`):** em **Settings → Pages**, selecione **GitHub Actions**; em **Settings → Secrets and variables → Actions → Variables**, crie `VITE_API_URL` com a URL do seu serviço no Render (`https://...onrender.com`) e execute o workflow.
-
-</details>
 
 ---
 
