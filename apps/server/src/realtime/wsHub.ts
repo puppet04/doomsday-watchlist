@@ -2,12 +2,15 @@ import crypto from 'node:crypto';
 import type { WebSocket } from 'ws';
 import {
   ERROR_MESSAGES_PT_BR,
+  STREAM_MAX_VIEWERS,
   WS_AUTH_TIMEOUT_MS,
   WS_CLOSE_CODES,
   WS_PRESENCE_GRACE_MS,
   WS_REACTION_LIMIT,
   parseWsClientEvent,
   type ErrorCode,
+  type StreamQuality,
+  type StreamState,
   type VotingState,
   type WsServerEvent,
 } from '@doomsday/shared';
@@ -23,11 +26,22 @@ interface ClientConnection {
   messageQueue: Promise<void>;
 }
 
+interface ActiveRoomStream {
+  streamId: string;
+  hostParticipantId: string;
+  hostName: string;
+  quality: StreamQuality;
+  hasAudio: boolean;
+  startedAt: number;
+  viewerIds: Set<string>;
+}
+
 export class WsHub {
   private readonly connections = new Set<ClientConnection>();
   private readonly roomSockets = new Map<string, Set<ClientConnection>>();
   private readonly graceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly reactionBuckets = new Map<string, number[]>();
+  private readonly activeStreams = new Map<string, ActiveRoomStream>();
 
   constructor(
     private readonly repo: RoomRepository,
@@ -212,6 +226,159 @@ export class WsHub {
         }
         return;
       }
+      case 'stream:start': {
+        const participant = await this.repo.getParticipantById(
+          roomCode,
+          participantId,
+          this.getOnlineParticipantIds(roomCode)
+        );
+        if (!participant) {
+          this.sendError(conn.socket, 'UNAUTHORIZED');
+          return;
+        }
+        if (!participant.isHost) {
+          this.sendError(conn.socket, 'FORBIDDEN_HOST_ONLY');
+          return;
+        }
+        const nextStream: ActiveRoomStream = {
+          streamId: crypto.randomUUID(),
+          hostParticipantId: participant.id,
+          hostName: participant.nickname,
+          quality: event.payload.quality,
+          hasAudio: event.payload.hasAudio,
+          startedAt: Date.now(),
+          viewerIds: new Set(),
+        };
+        this.activeStreams.set(roomCode, nextStream);
+        this.broadcastToRoom(roomCode, {
+          type: 'stream:state',
+          payload: { stream: this.buildStreamState(nextStream) },
+        });
+        return;
+      }
+      case 'stream:stop': {
+        const participant = await this.repo.getParticipantById(
+          roomCode,
+          participantId,
+          this.getOnlineParticipantIds(roomCode)
+        );
+        if (!participant) {
+          this.sendError(conn.socket, 'UNAUTHORIZED');
+          return;
+        }
+        if (!participant.isHost) {
+          this.sendError(conn.socket, 'FORBIDDEN_HOST_ONLY');
+          return;
+        }
+        if (this.activeStreams.delete(roomCode)) {
+          this.broadcastToRoom(roomCode, {
+            type: 'stream:state',
+            payload: { stream: this.buildStreamState(undefined) },
+          });
+        }
+        return;
+      }
+      case 'stream:join': {
+        const stream = this.activeStreams.get(roomCode);
+        if (!stream) {
+          this.sendError(conn.socket, 'VALIDATION_ERROR', 'Nenhuma transmissão ativa nesta sala.');
+          return;
+        }
+        if (stream.hostParticipantId === participantId) {
+          return;
+        }
+        if (!stream.viewerIds.has(participantId) && stream.viewerIds.size >= STREAM_MAX_VIEWERS) {
+          this.sendError(
+            conn.socket,
+            'RATE_LIMITED',
+            'A transmissão atingiu o limite recomendado de 6 espectadores simultâneos (modo P2P).'
+          );
+          return;
+        }
+        const participant = await this.repo.getParticipantById(
+          roomCode,
+          participantId,
+          this.getOnlineParticipantIds(roomCode)
+        );
+        if (!participant) {
+          this.sendError(conn.socket, 'UNAUTHORIZED');
+          return;
+        }
+        stream.viewerIds.add(participantId);
+        this.sendToParticipant(roomCode, stream.hostParticipantId, {
+          type: 'stream:viewer_joined',
+          payload: {
+            streamId: stream.streamId,
+            viewerId: participantId,
+            viewerName: participant.nickname,
+          },
+        });
+        this.broadcastToRoom(roomCode, {
+          type: 'stream:state',
+          payload: { stream: this.buildStreamState(stream) },
+        });
+        return;
+      }
+      case 'stream:leave': {
+        const stream = this.activeStreams.get(roomCode);
+        if (stream && stream.viewerIds.delete(participantId)) {
+          this.sendToParticipant(roomCode, stream.hostParticipantId, {
+            type: 'stream:viewer_left',
+            payload: { streamId: stream.streamId, viewerId: participantId },
+          });
+          this.broadcastToRoom(roomCode, {
+            type: 'stream:state',
+            payload: { stream: this.buildStreamState(stream) },
+          });
+        }
+        return;
+      }
+      case 'stream:signal': {
+        const stream = this.activeStreams.get(roomCode);
+        if (!stream || stream.streamId !== event.payload.streamId) {
+          this.sendError(conn.socket, 'VALIDATION_ERROR', 'Transmissão encerrada ou inválida.');
+          return;
+        }
+        const { targetParticipantId, signal } = event.payload;
+        if (signal.kind === 'offer') {
+          if (participantId !== stream.hostParticipantId) {
+            this.sendError(conn.socket, 'FORBIDDEN_HOST_ONLY');
+            return;
+          }
+          if (!stream.viewerIds.has(targetParticipantId)) {
+            this.sendError(conn.socket, 'UNAUTHORIZED');
+            return;
+          }
+        } else if (signal.kind === 'answer') {
+          if (
+            !stream.viewerIds.has(participantId) ||
+            targetParticipantId !== stream.hostParticipantId
+          ) {
+            this.sendError(conn.socket, 'UNAUTHORIZED');
+            return;
+          }
+        } else {
+          const hostToViewer =
+            participantId === stream.hostParticipantId &&
+            stream.viewerIds.has(targetParticipantId);
+          const viewerToHost =
+            stream.viewerIds.has(participantId) &&
+            targetParticipantId === stream.hostParticipantId;
+          if (!hostToViewer && !viewerToHost) {
+            this.sendError(conn.socket, 'UNAUTHORIZED');
+            return;
+          }
+        }
+        this.sendToParticipant(roomCode, targetParticipantId, {
+          type: 'stream:signal',
+          payload: {
+            fromParticipantId: participantId,
+            streamId: stream.streamId,
+            signal,
+          },
+        });
+        return;
+      }
     }
   }
 
@@ -284,6 +451,14 @@ export class WsHub {
       },
     });
 
+    const activeStream = this.activeStreams.get(roomCode);
+    if (activeStream) {
+      this.send(conn.socket, {
+        type: 'stream:state',
+        payload: { stream: this.buildStreamState(activeStream) },
+      });
+    }
+
     await this.broadcastPresence(roomCode);
   }
 
@@ -298,10 +473,30 @@ export class WsHub {
       }
     }
 
-    // Only start grace timer if participant has no remaining active sockets in this room
+    // Only cleanup/start grace timer if participant has no remaining active sockets in this room
     const stillHasSocket = this.hasActiveSocket(roomCode, participantId);
     if (stillHasSocket) {
       return;
+    }
+
+    const activeStream = this.activeStreams.get(roomCode);
+    if (activeStream) {
+      if (activeStream.hostParticipantId === participantId) {
+        this.activeStreams.delete(roomCode);
+        this.broadcastToRoom(roomCode, {
+          type: 'stream:state',
+          payload: { stream: this.buildStreamState(undefined) },
+        });
+      } else if (activeStream.viewerIds.delete(participantId)) {
+        this.sendToParticipant(roomCode, activeStream.hostParticipantId, {
+          type: 'stream:viewer_left',
+          payload: { streamId: activeStream.streamId, viewerId: participantId },
+        });
+        this.broadcastToRoom(roomCode, {
+          type: 'stream:state',
+          payload: { stream: this.buildStreamState(activeStream) },
+        });
+      }
     }
 
     const graceKey = `${roomCode}:${participantId}`;
@@ -428,6 +623,60 @@ export class WsHub {
     );
   }
 
+  stopStreamIfHost(roomCode: string, participantId: string): void {
+    const active = this.activeStreams.get(roomCode);
+    if (!active || active.hostParticipantId !== participantId) return;
+    this.activeStreams.delete(roomCode);
+    this.broadcastToRoom(roomCode, {
+      type: 'stream:state',
+      payload: { stream: this.buildStreamState(undefined) },
+    });
+  }
+
+  private buildStreamState(stream: ActiveRoomStream | undefined): StreamState {
+    if (!stream) {
+      return {
+        active: false,
+        streamId: null,
+        hostParticipantId: null,
+        hostName: null,
+        quality: '720p30',
+        hasAudio: false,
+        viewerCount: 0,
+        maxViewers: STREAM_MAX_VIEWERS,
+        startedAt: null,
+      };
+    }
+    return {
+      active: true,
+      streamId: stream.streamId,
+      hostParticipantId: stream.hostParticipantId,
+      hostName: stream.hostName,
+      quality: stream.quality,
+      hasAudio: stream.hasAudio,
+      viewerCount: stream.viewerIds.size,
+      maxViewers: STREAM_MAX_VIEWERS,
+      startedAt: stream.startedAt,
+    };
+  }
+
+  private sendToParticipant(
+    roomCode: string,
+    participantId: string,
+    event: WsServerEvent
+  ): boolean {
+    const set = this.roomSockets.get(roomCode);
+    if (!set || set.size === 0) return false;
+    let delivered = false;
+    for (const conn of set) {
+      if (conn.participantId === participantId && conn.socket.readyState === conn.socket.OPEN) {
+        this.send(conn.socket, event);
+        delivered = true;
+      }
+    }
+    return delivered;
+  }
+
   private send(socket: WebSocket, event: WsServerEvent): void {
     if (socket.readyState === socket.OPEN) {
       socket.send(JSON.stringify(event));
@@ -449,6 +698,7 @@ export class WsHub {
       clearTimeout(timer);
     }
     this.graceTimers.clear();
+    this.activeStreams.clear();
     for (const conn of this.connections) {
       clearTimeout(conn.authTimer);
       try {

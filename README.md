@@ -46,6 +46,7 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 - **`🎭 Voto Secreto` (Blind Voting):** enquanto a votação está aberta, o servidor oculta completamente a contagem parcial e quem votou em quê — só revelando quando o Host encerrar.
 - **Roleta de desempate sincronizada:** sorteio animado ou escolha manual do Host com celebração em confete.
 - **Watch Party sincronizada:** lista de presença ao vivo com coroa do Host (`♛`), check de prontidão (**"🍿 Tô pronto!"**), contagem regressiva **`3, 2, 1, PLAY!`** compensada pelo relógio do servidor com aviso sonoro (Web Audio API), timer compartilhado e botão **"Pedir Pausa ⏸"**.
+- **Transmissão de Tela ao Vivo (WebRTC P2P):** o Host pode compartilhar a aba ou janela do filme direto no player do site (com áudio da guia, controle de volume, tela cheia com reações e até **6 espectadores simultâneos** em modo P2P gratuito, além de guia rápido anti-tela preta para streamings com DRM).
 - **Reações flutuantes ao vivo:** 7 emojis (`🔥 🤯 😂 😭 👏 🍿 💚`) com limite anti-spam (`5 / 3s`) e botão para silenciar.
 
 ### Apresentação, Reviews & Backup
@@ -92,7 +93,7 @@ doomsday-watchlist/
 | **Banco de Dados** | Turso (`@libsql/client`), SQLite WAL (`better-sqlite3`) | Persistência gratuita em nuvem no Render (sem resetar dados) e banco local rápido para desenvolvimento. |
 | **Mídia & APIs Externas** | TMDB Image CDN (`image.tmdb.org`), API REST do TMDB (busca opcional de títulos extras) | Pôsteres oficiais em alta resolução com fallback SVG automático e busca opcional de filmes extras. |
 | **Infraestrutura & Deploy** | GitHub Pages, GitHub Actions, Render (Docker Blueprint), Cloudflare Tunnel (`cloudflared`) | Hospedagem 100% gratuita para frontend + backend + banco em nuvem, sem custos fixos. |
-| **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **40 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS e fallback offline. |
+| **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **42 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS e fallback offline. |
 | **Workflow & Ferramentas** | Google Antigravity, Google Gemini, Git | Apoio na prototipagem inicial, aceleração do desenvolvimento, revisão técnica e validação de cenários de teste. |
 
 ---

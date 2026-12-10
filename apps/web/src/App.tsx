@@ -18,6 +18,7 @@ import { PodiumModal } from './features/reviews/PodiumModal';
 import { ReviewModal } from './features/reviews/ReviewModal';
 import { VotingBanner } from './features/voting/VotingBanner';
 import { FloatingReactions } from './features/watch-party/FloatingReactions';
+import { LiveStreamPanel } from './features/watch-party/LiveStreamPanel';
 import { WatchPartyBar } from './features/watch-party/WatchPartyBar';
 import { RoomProvider, useRoom } from './store/RoomContext';
 
@@ -85,6 +86,7 @@ function WatchlistAppShell() {
             onToggleHostPanel={() => setHostPanelExpanded((v) => !v)}
           />
           <HostPanel expanded={hostPanelExpanded} />
+          <LiveStreamPanel />
           <WatchPartyBar />
           <HeroSection />
           <ProgressDashboard />

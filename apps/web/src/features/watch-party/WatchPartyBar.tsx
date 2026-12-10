@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Hand,
+  MonitorPlay,
   Pause,
   Play,
   Popcorn,
@@ -36,6 +37,9 @@ export function WatchPartyBar() {
   const {
     room,
     me,
+    isSoloMode,
+    isBroadcasting,
+    setStreamSetupOpen,
     clockOffsetMs,
     pauseRequestNotice,
     dismissPauseRequest,
@@ -183,6 +187,16 @@ export function WatchPartyBar() {
 
             {me?.isHost && (
               <>
+                {!isSoloMode && !isBroadcasting && (
+                  <button
+                    type="button"
+                    onClick={() => setStreamSetupOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-obsidian-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+                  >
+                    <MonitorPlay className="w-3.5 h-3.5" />
+                    Transmitir Tela
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void startWatchCountdown(3)}

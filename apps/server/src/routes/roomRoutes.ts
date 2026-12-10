@@ -323,6 +323,7 @@ export function registerRoomRoutes(
       config.tokenSecret
     );
     await repo.setParticipantHost(roomCode, participant.id, false, participant.nickname);
+    wsHub.stopStreamIfHost(roomCode, participant.id);
     await wsHub.broadcastPresence(roomCode);
     return { isHost: false as const };
   });

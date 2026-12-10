@@ -711,18 +711,52 @@ describe('WebSocket event schemas & protocol constants', () => {
         type: 'spotlight:update',
         payload: { active: true, movieId: '5' },
       },
+      {
+        type: 'stream:start',
+        payload: { quality: '720p30', hasAudio: true },
+      },
+      { type: 'stream:stop', payload: {} },
+      { type: 'stream:join', payload: {} },
+      { type: 'stream:leave', payload: {} },
+      {
+        type: 'stream:signal',
+        payload: {
+          targetParticipantId: 'p-guest',
+          streamId: 'stream-1',
+          signal: {
+            kind: 'ice',
+            candidate: { candidate: 'candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host', sdpMid: '0', sdpMLineIndex: 0 },
+          },
+        },
+      },
     ] as const;
 
-    expect(WsClientEventSchema.options).toHaveLength(6);
+    expect(WsClientEventSchema.options).toHaveLength(11);
     for (const evt of clientEvents) {
       expect(parseWsClientEvent(evt).success).toBe(true);
       expect(parseWsClientEvent(JSON.stringify(evt)).success).toBe(true);
     }
 
-    // Reject non-whitelisted emoji & malformed JSON
+    // Reject non-whitelisted emoji, invalid quality, oversized SDP, & malformed JSON
     expect(
       parseWsClientEvent({ type: 'reaction:send', payload: { emoji: '💩' } })
         .success
+    ).toBe(false);
+    expect(
+      parseWsClientEvent({
+        type: 'stream:start',
+        payload: { quality: '4k', hasAudio: true },
+      }).success
+    ).toBe(false);
+    expect(
+      parseWsClientEvent({
+        type: 'stream:signal',
+        payload: {
+          targetParticipantId: 'p-guest',
+          streamId: 'stream-1',
+          signal: { kind: 'offer', sdp: 'x'.repeat(32_001) },
+        },
+      }).success
     ).toBe(false);
     expect(parseWsClientEvent('{invalid-json').success).toBe(false);
     expect(
@@ -730,7 +764,7 @@ describe('WebSocket event schemas & protocol constants', () => {
     ).toBe(false);
   });
 
-  it('parses all 16 Server->Client WS events and enforces blind-voting invariant in voting:updated', () => {
+  it('parses all 20 Server->Client WS events and enforces blind-voting invariant in voting:updated', () => {
     const room = createSampleRoomSnapshot();
     const now = 1_765_000_000_000;
 
@@ -815,6 +849,45 @@ describe('WebSocket event schemas & protocol constants', () => {
         payload: { event: room.activity[0] },
       },
       {
+        type: 'stream:state',
+        payload: {
+          stream: {
+            active: true,
+            streamId: 'stream-1',
+            hostParticipantId: 'p-host',
+            hostName: 'Victor',
+            quality: '720p30',
+            hasAudio: true,
+            viewerCount: 2,
+            maxViewers: 6,
+            startedAt: now,
+          },
+        },
+      },
+      {
+        type: 'stream:viewer_joined',
+        payload: {
+          streamId: 'stream-1',
+          viewerId: 'p-guest',
+          viewerName: 'Ana',
+        },
+      },
+      {
+        type: 'stream:viewer_left',
+        payload: {
+          streamId: 'stream-1',
+          viewerId: 'p-guest',
+        },
+      },
+      {
+        type: 'stream:signal',
+        payload: {
+          fromParticipantId: 'p-host',
+          streamId: 'stream-1',
+          signal: { kind: 'offer', sdp: 'v=0...' },
+        },
+      },
+      {
         type: 'error',
         payload: {
           code: 'RATE_LIMITED',
@@ -823,7 +896,7 @@ describe('WebSocket event schemas & protocol constants', () => {
       },
     ] as const;
 
-    expect(WsServerEventSchema.options).toHaveLength(16);
+    expect(WsServerEventSchema.options).toHaveLength(20);
     for (const evt of serverEvents) {
       expect(parseWsServerEvent(evt).success).toBe(true);
       expect(parseWsServerEvent(JSON.stringify(evt)).success).toBe(true);

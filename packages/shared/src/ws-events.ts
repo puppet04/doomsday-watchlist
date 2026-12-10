@@ -42,8 +42,48 @@ export const HOST_PIN_RATE_LIMIT = {
   windowMs: 60_000,
 } as const;
 
+export const STREAM_MAX_VIEWERS = 6;
+export const STREAM_QUALITIES = ['720p30', '1080p30'] as const;
+export const StreamQualitySchema = z.enum(STREAM_QUALITIES);
+export type StreamQuality = z.infer<typeof StreamQualitySchema>;
+
+export const StreamStateSchema = z.object({
+  active: z.boolean(),
+  streamId: z.string().min(1).max(128).nullable(),
+  hostParticipantId: z.string().min(1).max(128).nullable(),
+  hostName: NicknameSchema.nullable(),
+  quality: StreamQualitySchema,
+  hasAudio: z.boolean(),
+  viewerCount: z.number().int().min(0),
+  maxViewers: z.number().int().positive(),
+  startedAt: z.number().int().nonnegative().nullable(),
+});
+export type StreamState = z.infer<typeof StreamStateSchema>;
+
+export const StreamIceCandidateSchema = z.object({
+  candidate: z.string().max(2048),
+  sdpMid: z.string().max(128).nullable().optional(),
+  sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional(),
+});
+
+export const StreamSignalPayloadSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('offer'),
+    sdp: z.string().min(1).max(32_000),
+  }),
+  z.object({
+    kind: z.literal('answer'),
+    sdp: z.string().min(1).max(32_000),
+  }),
+  z.object({
+    kind: z.literal('ice'),
+    candidate: StreamIceCandidateSchema,
+  }),
+]);
+export type StreamSignalPayload = z.infer<typeof StreamSignalPayloadSchema>;
+
 // =============================================================================
-// Client -> Server WebSocket Events (6)
+// Client -> Server WebSocket Events (11)
 // =============================================================================
 
 export const WsRoomSubscribeEventSchema = z.object({
@@ -88,6 +128,38 @@ export const WsSpotlightUpdateEventSchema = z.object({
   }),
 });
 
+export const WsStreamStartEventSchema = z.object({
+  type: z.literal('stream:start'),
+  payload: z.object({
+    quality: StreamQualitySchema,
+    hasAudio: z.boolean(),
+  }),
+});
+
+export const WsStreamStopEventSchema = z.object({
+  type: z.literal('stream:stop'),
+  payload: z.object({}),
+});
+
+export const WsStreamJoinEventSchema = z.object({
+  type: z.literal('stream:join'),
+  payload: z.object({}),
+});
+
+export const WsStreamLeaveEventSchema = z.object({
+  type: z.literal('stream:leave'),
+  payload: z.object({}),
+});
+
+export const WsStreamSignalEventSchema = z.object({
+  type: z.literal('stream:signal'),
+  payload: z.object({
+    targetParticipantId: z.string().min(1).max(128),
+    streamId: z.string().min(1).max(128),
+    signal: StreamSignalPayloadSchema,
+  }),
+});
+
 export const WsClientEventSchema = z.discriminatedUnion('type', [
   WsRoomSubscribeEventSchema,
   WsTimePingEventSchema,
@@ -95,11 +167,16 @@ export const WsClientEventSchema = z.discriminatedUnion('type', [
   WsReactionSendEventSchema,
   WsWatchPauseRequestEventSchema,
   WsSpotlightUpdateEventSchema,
+  WsStreamStartEventSchema,
+  WsStreamStopEventSchema,
+  WsStreamJoinEventSchema,
+  WsStreamLeaveEventSchema,
+  WsStreamSignalEventSchema,
 ]);
 export type WsClientEvent = z.infer<typeof WsClientEventSchema>;
 
 // =============================================================================
-// Server -> Client WebSocket Events (16)
+// Server -> Client WebSocket Events (20)
 // =============================================================================
 
 export const WsRoomSnapshotEventSchema = z.object({
@@ -232,6 +309,39 @@ export const WsActivityAppendedEventSchema = z.object({
   }),
 });
 
+export const WsStreamStateEventSchema = z.object({
+  type: z.literal('stream:state'),
+  payload: z.object({
+    stream: StreamStateSchema,
+  }),
+});
+
+export const WsStreamViewerJoinedEventSchema = z.object({
+  type: z.literal('stream:viewer_joined'),
+  payload: z.object({
+    streamId: z.string().min(1).max(128),
+    viewerId: z.string().min(1).max(128),
+    viewerName: NicknameSchema,
+  }),
+});
+
+export const WsStreamViewerLeftEventSchema = z.object({
+  type: z.literal('stream:viewer_left'),
+  payload: z.object({
+    streamId: z.string().min(1).max(128),
+    viewerId: z.string().min(1).max(128),
+  }),
+});
+
+export const WsStreamSignalServerEventSchema = z.object({
+  type: z.literal('stream:signal'),
+  payload: z.object({
+    fromParticipantId: z.string().min(1).max(128),
+    streamId: z.string().min(1).max(128),
+    signal: StreamSignalPayloadSchema,
+  }),
+});
+
 export const WsErrorEventSchema = z.object({
   type: z.literal('error'),
   payload: z.object({
@@ -256,6 +366,10 @@ export const WsServerEventSchema = z.discriminatedUnion('type', [
   WsReviewPromptEventSchema,
   WsReactionBurstEventSchema,
   WsActivityAppendedEventSchema,
+  WsStreamStateEventSchema,
+  WsStreamViewerJoinedEventSchema,
+  WsStreamViewerLeftEventSchema,
+  WsStreamSignalServerEventSchema,
   WsErrorEventSchema,
 ]);
 export type WsServerEvent = z.infer<typeof WsServerEventSchema>;

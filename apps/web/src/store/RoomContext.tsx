@@ -21,6 +21,8 @@ import {
   type Review,
   type RoomBackupPayload,
   type RoomSnapshot,
+  type StreamQuality,
+  type StreamState,
   type TmdbSearchResult,
   type UpdateSettingsRequest,
   type WsServerEvent,
@@ -45,6 +47,10 @@ import {
   setSoloModeSavedActive,
 } from '../api/soloStore';
 import { RoomWsClient, type WsConnectionStatus } from '../api/wsClient';
+import {
+  WebRtcScreenStreamManager,
+  type StreamViewerConnectionState,
+} from '../features/watch-party/webrtcStreamManager';
 
 const SESSION_PREFIX = 'doomsday_session_v1:';
 const LAST_ROOM_KEY = 'doomsday_last_room_v1';
@@ -355,6 +361,19 @@ interface RoomContextValue {
   fetchPodium: () => Promise<PodiumResponse>;
   exportBackup: () => Promise<RoomBackupPayload>;
   importBackup: (backup: unknown) => Promise<void>;
+  streamState: StreamState | null;
+  streamSetupOpen: boolean;
+  setStreamSetupOpen: (open: boolean) => void;
+  isBroadcasting: boolean;
+  isWatchingStream: boolean;
+  streamViewerStatus: StreamViewerConnectionState;
+  localMediaStream: MediaStream | null;
+  remoteMediaStream: MediaStream | null;
+  startScreenShare: (quality: StreamQuality) => Promise<void>;
+  switchScreenShare: (quality: StreamQuality) => Promise<void>;
+  stopScreenShare: () => void;
+  joinScreenShare: () => void;
+  leaveScreenShare: () => void;
 }
 
 const RoomContext = createContext<RoomContextValue | null>(null);
@@ -417,7 +436,16 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const [followingSpotlight, setFollowingSpotlight] = useState(true);
   const [activeReviewMovieId, setActiveReviewMovieId] = useState<string | null>(null);
 
+  const [streamState, setStreamState] = useState<StreamState | null>(null);
+  const [streamSetupOpen, setStreamSetupOpen] = useState(false);
+  const [isWatchingStream, setIsWatchingStream] = useState(false);
+  const [streamViewerStatus, setStreamViewerStatus] =
+    useState<StreamViewerConnectionState>('idle');
+  const [localMediaStream, setLocalMediaStream] = useState<MediaStream | null>(null);
+  const [remoteMediaStream, setRemoteMediaStream] = useState<MediaStream | null>(null);
+
   const wsRef = useRef<RoomWsClient | null>(null);
+  const streamManagerRef = useRef<WebRtcScreenStreamManager | null>(null);
   const reactionsMutedRef = useRef(reactionsMuted);
   reactionsMutedRef.current = reactionsMuted;
   const followingSpotlightRef = useRef(followingSpotlight);
@@ -434,6 +462,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     if (!room || !participantId) return null;
     return room.participants.find((p) => p.id === participantId) ?? null;
   }, [room, participantId]);
+
+  const isBroadcasting = Boolean(localMediaStream);
 
   const showToast = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -725,6 +755,35 @@ export function RoomProvider({ children }: { children: ReactNode }) {
           );
           return;
         }
+        case 'stream:state': {
+          const st = event.payload.stream;
+          streamManagerRef.current?.setActiveStreamMeta(st.streamId, st.quality);
+          setStreamState(st.active ? st : null);
+          if (!st.active) {
+            streamManagerRef.current?.stopViewing(false);
+            setIsWatchingStream(false);
+          }
+          return;
+        }
+        case 'stream:viewer_joined': {
+          void streamManagerRef.current?.handleViewerJoined(
+            event.payload.streamId,
+            event.payload.viewerId
+          );
+          return;
+        }
+        case 'stream:viewer_left': {
+          streamManagerRef.current?.handleViewerLeft(event.payload.viewerId);
+          return;
+        }
+        case 'stream:signal': {
+          void streamManagerRef.current?.handleSignal(
+            event.payload.fromParticipantId,
+            event.payload.streamId,
+            event.payload.signal
+          );
+          return;
+        }
         case 'error': {
           showToast(event.payload.message, 'error');
           return;
@@ -733,6 +792,46 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     },
     [resyncRoom, runTiebreakAnimation, showToast, spawnFloatingReaction, token]
   );
+
+  // Manage WebRTC P2P stream lifecycle per active online room
+  useEffect(() => {
+    if (isSoloMode || !room?.code) {
+      streamManagerRef.current?.dispose();
+      streamManagerRef.current = null;
+      setStreamState(null);
+      setStreamSetupOpen(false);
+      setIsWatchingStream(false);
+      setStreamViewerStatus('idle');
+      setLocalMediaStream(null);
+      setRemoteMediaStream(null);
+      return;
+    }
+
+    const mgr = new WebRtcScreenStreamManager({
+      sendWs: (evt) => wsRef.current?.send(evt),
+      onLocalStreamChange: setLocalMediaStream,
+      onRemoteStreamChange: setRemoteMediaStream,
+      onViewerStateChange: setStreamViewerStatus,
+      onHostStreamEndedUnexpectedly: () => {
+        showToast('Compartilhamento de tela encerrado.', 'info');
+      },
+      onError: (msg) => showToast(msg, 'error'),
+    });
+    streamManagerRef.current = mgr;
+
+    return () => {
+      mgr.dispose();
+      if (streamManagerRef.current === mgr) {
+        streamManagerRef.current = null;
+      }
+      setStreamState(null);
+      setStreamSetupOpen(false);
+      setIsWatchingStream(false);
+      setStreamViewerStatus('idle');
+      setLocalMediaStream(null);
+      setRemoteMediaStream(null);
+    };
+  }, [isSoloMode, room?.code, showToast]);
 
   // Manage WebSocket lifecycle for active online room
   useEffect(() => {
@@ -1183,6 +1282,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const hostLeave = useCallback(async () => {
     if (isSoloMode) return;
     const { code, token: authToken } = requireOnlineAuth();
+    streamManagerRef.current?.stopHosting(true);
+    setStreamSetupOpen(false);
     await http.hostLeave(code, authToken);
     const snap = await http.getRoom(code, authToken);
     setRoom(snap.room);
@@ -1985,6 +2086,46 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     [http, isSoloMode, room, showToast, token, updateSoloRoom]
   );
 
+  const startScreenShare = useCallback(
+    async (quality: StreamQuality) => {
+      if (isSoloMode || !roomRef.current) return;
+      const mgr = streamManagerRef.current;
+      if (!mgr) {
+        throw new Error('Transmissão indisponível no momento.');
+      }
+      await mgr.startHosting(quality);
+      setStreamSetupOpen(false);
+    },
+    [isSoloMode]
+  );
+
+  const switchScreenShare = useCallback(
+    async (quality: StreamQuality) => {
+      if (isSoloMode || !roomRef.current) return;
+      const mgr = streamManagerRef.current;
+      if (!mgr) return;
+      await mgr.switchScreen(quality);
+    },
+    [isSoloMode]
+  );
+
+  const stopScreenShare = useCallback(() => {
+    streamManagerRef.current?.stopHosting(true);
+    setStreamSetupOpen(false);
+    setStreamState(null);
+  }, []);
+
+  const joinScreenShare = useCallback(() => {
+    if (isSoloMode || !roomRef.current) return;
+    setIsWatchingStream(true);
+    streamManagerRef.current?.startViewing();
+  }, [isSoloMode]);
+
+  const leaveScreenShare = useCallback(() => {
+    streamManagerRef.current?.stopViewing(true);
+    setIsWatchingStream(false);
+  }, []);
+
   const value: RoomContextValue = {
     bootstrapping,
     endpointConfig,
@@ -2061,6 +2202,19 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     fetchPodium,
     exportBackup,
     importBackup,
+    streamState,
+    streamSetupOpen,
+    setStreamSetupOpen,
+    isBroadcasting,
+    isWatchingStream,
+    streamViewerStatus,
+    localMediaStream,
+    remoteMediaStream,
+    startScreenShare,
+    switchScreenShare,
+    stopScreenShare,
+    joinScreenShare,
+    leaveScreenShare,
   };
 
   return <RoomContext.Provider value={value}>{children}</RoomContext.Provider>;

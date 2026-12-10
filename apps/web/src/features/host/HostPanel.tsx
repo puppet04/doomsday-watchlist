@@ -2,16 +2,72 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
   Calendar,
+  Clock,
   Download,
   EyeOff,
+  HelpCircle,
   KeyRound,
   Lock,
+  MonitorPlay,
   Plus,
   RotateCcw,
   Upload,
 } from 'lucide-react';
+import { DEFAULT_TARGET_DATE } from '@doomsday/shared';
 import { useRoom } from '../../store/RoomContext';
 import { CustomMovieModal } from './CustomMovieModal';
+
+function parseBrasiliaDateTime(iso: string): { date: string; time: string } {
+  const trimmed = (iso || '').trim();
+  const direct = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(trimmed);
+  if (direct && trimmed.endsWith('-03:00')) {
+    return { date: direct[1]!, time: direct[2]! };
+  }
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(parsed);
+      const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+      const y = get('year');
+      const m = get('month');
+      const d = get('day');
+      const hh = get('hour') === '24' ? '00' : get('hour');
+      const mm = get('minute');
+      if (y && m && d && hh && mm) {
+        return { date: `${y}-${m}-${d}`, time: `${hh}:${mm}` };
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  return { date: '2026-12-18', time: '00:00' };
+}
+
+function formatBrasiliaPreview(dateStr: string, timeStr: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return 'Selecione uma data válida';
+  }
+  const safeTime = /^\d{2}:\d{2}$/.test(timeStr) ? timeStr : '00:00';
+  const d = new Date(`${dateStr}T${safeTime}:00-03:00`);
+  if (Number.isNaN(d.getTime())) {
+    return 'Data inválida';
+  }
+  const datePretty = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  }).format(d);
+  return `${datePretty} às ${safeTime} (Horário de Brasília)`;
+}
 
 export function HostPanel({ expanded = true }: { expanded?: boolean }) {
   const {
@@ -19,6 +75,9 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
     me,
     health,
     isSoloMode,
+    isBroadcasting,
+    streamSetupOpen,
+    setStreamSetupOpen,
     hostLeave,
     rotateInviteKey,
     openVoting,
@@ -34,14 +93,17 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [addMovieOpen, setAddMovieOpen] = useState(false);
   const [showDateConfig, setShowDateConfig] = useState(false);
-  const [targetDateInput, setTargetDateInput] = useState('');
+  const [targetDatePart, setTargetDatePart] = useState('2026-12-18');
+  const [targetTimePart, setTargetTimePart] = useState('00:00');
   const [titleInput, setTitleInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (room) {
       setBlindChoice(room.settings.blindVoting);
-      setTargetDateInput(room.settings.targetDate);
+      const parsed = parseBrasiliaDateTime(room.settings.targetDate);
+      setTargetDatePart(parsed.date);
+      setTargetTimePart(parsed.time);
       setTitleInput(room.settings.title);
     }
   }, [room?.code, room?.settings.blindVoting, room?.settings.targetDate, room?.settings.title]);
@@ -106,15 +168,21 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
   };
 
   const handleSaveRoomMeta = async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDatePart)) {
+      showToast('Selecione uma data válida para a contagem.', 'error');
+      return;
+    }
+    const safeTime = /^\d{2}:\d{2}$/.test(targetTimePart) ? targetTimePart : '00:00';
+    const nextIso = `${targetDatePart}T${safeTime}:00-03:00`;
     try {
       await updateSettings({
         ...(titleInput.trim() ? { title: titleInput.trim() } : {}),
-        ...(targetDateInput.trim() ? { targetDate: targetDateInput.trim() } : {}),
+        targetDate: nextIso,
       });
       setShowDateConfig(false);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Formato de data inválido (use ISO com fuso).',
+        err instanceof Error ? err.message : 'Data ou horário inválido.',
         'error'
       );
     }
@@ -173,7 +241,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              Comande votações, trava de progresso, filmes extras e backup da sala.
+              Comande votações, transmissão de tela, trava de progresso, filmes extras e backup da sala.
             </p>
           </div>
         </div>
@@ -237,7 +305,25 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
       <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/10">
         <div className="flex flex-wrap items-center gap-2">
           {!isSoloMode && (
-            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-obsidian-950/80 border border-slate-700 text-xs text-slate-200 cursor-pointer select-none">
+            <button
+              type="button"
+              onClick={() => setStreamSetupOpen(!streamSetupOpen)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                isBroadcasting
+                  ? 'bg-red-500/20 border-red-400/50 text-red-200 hover:bg-red-500/30'
+                  : 'bg-obsidian-950 hover:bg-slate-800 border-emerald-500/40 text-emerald-300'
+              }`}
+            >
+              <MonitorPlay className="w-3.5 h-3.5" />
+              {isBroadcasting ? 'Transmissão ao Vivo' : 'Transmitir Tela'}
+            </button>
+          )}
+
+          {!isSoloMode && (
+            <label
+              title="Quando ativado, apenas o Host pode marcar ou desmarcar filmes como assistidos (evita que convidados alterem o progresso por engano)."
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-obsidian-950/80 border border-slate-700 text-xs text-slate-200 cursor-pointer select-none"
+            >
               <input
                 type="checkbox"
                 checked={room.settings.lockProgress}
@@ -248,6 +334,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
               />
               <Lock className="w-3.5 h-3.5 text-amber-300" />
               Travar Progresso
+              <HelpCircle className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
             </label>
           )}
 
@@ -263,7 +350,11 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
           <button
             type="button"
             onClick={() => setShowDateConfig((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+              showDateConfig
+                ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                : 'bg-obsidian-950 hover:bg-slate-800 border-slate-700 text-slate-300'
+            }`}
           >
             <Calendar className="w-3.5 h-3.5" />
             Título & Data Alvo
@@ -317,28 +408,88 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
       </div>
 
       {showDateConfig && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-white/10">
-          <input
-            type="text"
-            value={titleInput}
-            onChange={(e) => setTitleInput(e.target.value)}
-            placeholder="Título da sala"
-            className="px-3 py-2 rounded-lg bg-obsidian-950 border border-slate-700 text-xs text-white focus:border-emerald-400 focus:outline-none"
-          />
-          <input
-            type="text"
-            value={targetDateInput}
-            onChange={(e) => setTargetDateInput(e.target.value)}
-            placeholder="2026-12-18T00:00:00-03:00"
-            className="px-3 py-2 rounded-lg bg-obsidian-950 border border-slate-700 text-xs text-white focus:border-emerald-400 focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={() => void handleSaveRoomMeta()}
-            className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-doom-400 text-obsidian-950 text-xs font-bold uppercase tracking-wider cursor-pointer"
-          >
-            Salvar Configurações
-          </button>
+        <div className="rounded-xl bg-obsidian-950/70 border border-slate-800 p-3.5 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-6">
+              <label
+                htmlFor="host-room-title"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1"
+              >
+                Título da Maratona
+              </label>
+              <input
+                id="host-room-title"
+                type="text"
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+                placeholder="Ex: Maratona Vingadores: Doomsday"
+                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-slate-700 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label
+                htmlFor="host-target-date"
+                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1"
+              >
+                <Calendar className="w-3 h-3 text-emerald-400" />
+                Data da Meta
+              </label>
+              <input
+                id="host-target-date"
+                type="date"
+                value={targetDatePart}
+                onChange={(e) => setTargetDatePart(e.target.value)}
+                style={{ colorScheme: 'dark' }}
+                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-slate-700 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label
+                htmlFor="host-target-time"
+                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1"
+              >
+                <Clock className="w-3 h-3 text-emerald-400" />
+                Horário (Brasília)
+              </label>
+              <input
+                id="host-target-time"
+                type="time"
+                value={targetTimePart}
+                onChange={(e) => setTargetTimePart(e.target.value)}
+                style={{ colorScheme: 'dark' }}
+                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-slate-700 text-xs text-white focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+            <span className="text-[11px] text-emerald-300/90 font-medium">
+              Prévia da contagem: <strong>{formatBrasiliaPreview(targetDatePart, targetTimePart)}</strong>
+            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const reset = parseBrasiliaDateTime(DEFAULT_TARGET_DATE);
+                  setTargetDatePart(reset.date);
+                  setTargetTimePart(reset.time);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+              >
+                Estreia (18/12/2026)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveRoomMeta()}
+                className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-doom-400 text-obsidian-950 text-xs font-bold uppercase tracking-wider cursor-pointer"
+              >
+                Salvar Configurações
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

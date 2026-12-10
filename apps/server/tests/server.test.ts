@@ -520,4 +520,183 @@ describe('@doomsday/server integration', () => {
       okWs.on('error', reject);
     });
   });
+
+  it('enforces Host-only WebRTC stream signaling, 6-viewer cap, late-joiner sync, and disconnect cleanup', async () => {
+    const { baseUrl } = await startTestServer();
+    const hostCreate = await apiJson<{
+      room: { code: string };
+      participant: { id: string };
+      token: string;
+    }>(baseUrl, 'POST', '/api/rooms', {
+      body: { code: 'STRM-1', nickname: 'HostStream', hostPin: '4321' },
+    });
+    expect(hostCreate.status).toBe(201);
+
+    const guestJoin = await apiJson<{
+      participant: { id: string };
+      token: string;
+    }>(baseUrl, 'POST', '/api/rooms/STRM-1/join', {
+      body: { nickname: 'Viewer1' },
+    });
+    expect(guestJoin.status).toBe(200);
+
+    const wsUrl = baseUrl.replace('http://', 'ws://') + '/ws';
+
+    const connectWs = async (token: string) => {
+      const ws = new WebSocket(wsUrl);
+      const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
+      ws.on('message', (data) => {
+        events.push(JSON.parse(data.toString('utf8')));
+      });
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+      });
+      ws.send(JSON.stringify({ type: 'room:subscribe', payload: { roomCode: 'STRM-1', token } }));
+      await new Promise((r) => setTimeout(r, 80));
+      return { ws, events };
+    };
+
+    const waitForEvent = async (
+      events: Array<{ type: string; payload: Record<string, unknown> }>,
+      predicate: (e: { type: string; payload: Record<string, unknown> }) => boolean
+    ) => {
+      for (let i = 0; i < 30; i++) {
+        const found = events.find(predicate);
+        if (found) return found;
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      throw new Error(`Timed out waiting for WS event; got: ${JSON.stringify(events)}`);
+    };
+
+    const hostConn = await connectWs(hostCreate.body.token);
+    const guestConn = await connectWs(guestJoin.body.token);
+    cleanups.push(async () => {
+      hostConn.ws.close();
+      guestConn.ws.close();
+    });
+
+    // Non-host cannot start a stream
+    guestConn.ws.send(
+      JSON.stringify({ type: 'stream:start', payload: { quality: '720p30', hasAudio: true } })
+    );
+    await waitForEvent(
+      guestConn.events,
+      (e) => e.type === 'error' && e.payload.code === 'FORBIDDEN_HOST_ONLY'
+    );
+
+    // Host starts live stream
+    hostConn.ws.send(
+      JSON.stringify({ type: 'stream:start', payload: { quality: '720p30', hasAudio: true } })
+    );
+    const activeEvt = await waitForEvent(
+      guestConn.events,
+      (e) =>
+        e.type === 'stream:state' &&
+        (e.payload.stream as { active: boolean }).active === true
+    );
+    const streamObj = activeEvt.payload.stream as {
+      streamId: string;
+      viewerCount: number;
+      maxViewers: number;
+    };
+    expect(streamObj.viewerCount).toBe(0);
+    expect(streamObj.maxViewers).toBe(6);
+
+    // Late joiner automatically receives active stream:state upon subscribing
+    const lateJoin = await apiJson<{ participant: { id: string }; token: string }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/STRM-1/join',
+      { body: { nickname: 'LateViewer' } }
+    );
+    const lateConn = await connectWs(lateJoin.body.token);
+    cleanups.push(async () => {
+      lateConn.ws.close();
+    });
+    const lateStateEvt = await waitForEvent(
+      lateConn.events,
+      (e) =>
+        e.type === 'stream:state' &&
+        (e.payload.stream as { streamId: string | null }).streamId === streamObj.streamId
+    );
+    expect((lateStateEvt.payload.stream as { active: boolean }).active).toBe(true);
+
+    // Guest joins stream -> Host gets stream:viewer_joined and room gets viewerCount: 1
+    guestConn.ws.send(JSON.stringify({ type: 'stream:join', payload: {} }));
+    const joinedNotif = await waitForEvent(
+      hostConn.events,
+      (e) => e.type === 'stream:viewer_joined'
+    );
+    expect(joinedNotif.payload.viewerId).toBe(guestJoin.body.participant.id);
+    await waitForEvent(
+      guestConn.events,
+      (e) =>
+        e.type === 'stream:state' &&
+        (e.payload.stream as { viewerCount: number }).viewerCount === 1
+    );
+
+    // Host sends SDP offer -> Guest receives from Host; Guest sends answer -> Host receives from Guest
+    hostConn.ws.send(
+      JSON.stringify({
+        type: 'stream:signal',
+        payload: {
+          targetParticipantId: guestJoin.body.participant.id,
+          streamId: streamObj.streamId,
+          signal: { kind: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1' },
+        },
+      })
+    );
+    const offerEvt = await waitForEvent(
+      guestConn.events,
+      (e) =>
+        e.type === 'stream:signal' &&
+        (e.payload.signal as { kind: string }).kind === 'offer'
+    );
+    expect(offerEvt.payload.fromParticipantId).toBe(hostCreate.body.participant.id);
+
+    guestConn.ws.send(
+      JSON.stringify({
+        type: 'stream:signal',
+        payload: {
+          targetParticipantId: hostCreate.body.participant.id,
+          streamId: streamObj.streamId,
+          signal: { kind: 'answer', sdp: 'v=0\r\no=- 2 2 IN IP4 127.0.0.1' },
+        },
+      })
+    );
+    const answerEvt = await waitForEvent(
+      hostConn.events,
+      (e) =>
+        e.type === 'stream:signal' &&
+        (e.payload.signal as { kind: string }).kind === 'answer'
+    );
+    expect(answerEvt.payload.fromParticipantId).toBe(guestJoin.body.participant.id);
+
+    // Non-host cannot forge an offer
+    guestConn.ws.send(
+      JSON.stringify({
+        type: 'stream:signal',
+        payload: {
+          targetParticipantId: lateJoin.body.participant.id,
+          streamId: streamObj.streamId,
+          signal: { kind: 'offer', sdp: 'v=0\r\nforged' },
+        },
+      })
+    );
+    await waitForEvent(
+      guestConn.events,
+      (e) => e.type === 'error' && e.payload.code === 'FORBIDDEN_HOST_ONLY'
+    );
+
+    // Host disconnects -> room receives active: false stream:state
+    hostConn.ws.close();
+    await waitForEvent(
+      guestConn.events,
+      (e) =>
+        e.type === 'stream:state' &&
+        (e.payload.stream as { active: boolean; viewerCount: number }).active === false &&
+        (e.payload.stream as { viewerCount: number }).viewerCount === 0
+    );
+  });
 });
