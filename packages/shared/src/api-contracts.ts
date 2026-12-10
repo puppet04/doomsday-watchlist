@@ -45,6 +45,7 @@ export const ERROR_CODES = [
   'TMDB_NOT_CONFIGURED',
   'RATE_LIMITED',
   'VALIDATION_ERROR',
+  'INVALID_INVITE',
 ] as const;
 
 export const ErrorCodeSchema = z.enum(ERROR_CODES);
@@ -75,6 +76,8 @@ export const ERROR_MESSAGES_PT_BR: Readonly<Record<ErrorCode, string>> = {
     'Muitas tentativas em pouco tempo. Aguarde um instante e tente novamente.',
   VALIDATION_ERROR:
     'Dados inválidos. Revise os campos preenchidos e tente novamente.',
+  INVALID_INVITE:
+    'Convite inválido ou ausente. Peça o link completo de convite ao Host.',
 };
 
 export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
@@ -93,6 +96,7 @@ export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   TMDB_NOT_CONFIGURED: 503,
   RATE_LIMITED: 429,
   VALIDATION_ERROR: 400,
+  INVALID_INVITE: 403,
 };
 
 export const ErrorEnvelopeSchema = z.object({
@@ -174,23 +178,6 @@ export type TmdbSearchResponse = z.infer<typeof TmdbSearchResponseSchema>;
 // 4–8. Room Lifecycle & Participant Profile
 // =============================================================================
 
-// 3b. GET /api/rooms
-export const RoomSummarySchema = z.object({
-  code: RoomCodeSchema,
-  title: z.string(),
-  participantCount: z.number().int().nonnegative(),
-  onlineCount: z.number().int().nonnegative(),
-  watchedCount: z.number().int().nonnegative(),
-  totalMovies: z.number().int().nonnegative(),
-  updatedAt: z.number(),
-});
-export type RoomSummary = z.infer<typeof RoomSummarySchema>;
-
-export const ListRoomsResponseSchema = z.object({
-  rooms: z.array(RoomSummarySchema),
-});
-export type ListRoomsResponse = z.infer<typeof ListRoomsResponseSchema>;
-
 // 4. POST /api/rooms
 export const CreateRoomRequestSchema = z.object({
   code: RoomCodeSchema.optional(),
@@ -198,6 +185,7 @@ export const CreateRoomRequestSchema = z.object({
   avatarColor: HexColorSchema.optional(),
   hostPin: HostPinSchema,
   targetDate: IsoDateStringSchema.optional(),
+  requireInviteKey: z.boolean().optional(),
 });
 export type CreateRoomRequest = z.infer<typeof CreateRoomRequestSchema>;
 
@@ -205,6 +193,7 @@ export const CreateRoomResponseSchema = z.object({
   room: RoomSnapshotSchema,
   participant: ParticipantSchema,
   token: z.string().min(1),
+  inviteKey: z.string().min(1).nullable().optional(),
 });
 export type CreateRoomResponse = z.infer<typeof CreateRoomResponseSchema>;
 
@@ -216,11 +205,19 @@ export const RoomExistsResponseSchema = z.object({
 });
 export type RoomExistsResponse = z.infer<typeof RoomExistsResponseSchema>;
 
+// 5b. GET/POST /api/rooms/:code/invite
+export const RoomInviteResponseSchema = z.object({
+  inviteKey: z.string().min(1).nullable(),
+});
+export type RoomInviteResponse = z.infer<typeof RoomInviteResponseSchema>;
+
 // 6. POST /api/rooms/:code/join
 export const JoinRoomRequestSchema = z.object({
   nickname: NicknameSchema,
   avatarColor: HexColorSchema.optional(),
   resumeToken: z.string().min(1).optional(),
+  inviteKey: z.string().trim().min(1).max(128).optional(),
+  hostPin: HostPinSchema.optional(),
 });
 export type JoinRoomRequest = z.infer<typeof JoinRoomRequestSchema>;
 

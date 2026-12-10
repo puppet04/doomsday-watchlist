@@ -4,6 +4,7 @@ import type { RoomRepository } from '../db/repository.js';
 import { AppError } from '../errors.js';
 import type { WsHub } from '../realtime/wsHub.js';
 import { verifySessionToken } from '../services/authService.js';
+import { getSessionCookie } from '../services/cookieService.js';
 
 export interface AuthContext {
   roomCode: string;
@@ -17,23 +18,48 @@ export async function requireMember(
   wsHub: WsHub,
   tokenSecret: string
 ): Promise<AuthContext> {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new AppError('UNAUTHORIZED');
-  }
-  const token = authHeader.slice('Bearer '.length).trim();
-  const payload = verifySessionToken(token, tokenSecret);
-  if (!payload) {
+  const roomCode = sanitizeRoomCode(rawRoomCode);
+  if (!roomCode) {
     throw new AppError('UNAUTHORIZED');
   }
 
-  const roomCode = sanitizeRoomCode(rawRoomCode);
-  if (!roomCode || payload.roomCode !== roomCode) {
+  const authHeader = req.headers.authorization;
+  const cookieToken = getSessionCookie(req.headers.cookie);
+
+  let selectedParticipantId: string | null = null;
+
+  if (authHeader !== undefined) {
+    if (!authHeader.startsWith('Bearer ')) {
+      throw new AppError('UNAUTHORIZED');
+    }
+    const bearerToken = authHeader.slice('Bearer '.length).trim();
+    const bearerPayload = verifySessionToken(bearerToken, tokenSecret);
+    if (!bearerPayload || bearerPayload.roomCode !== roomCode) {
+      throw new AppError('UNAUTHORIZED');
+    }
+    if (cookieToken) {
+      const cookiePayload = verifySessionToken(cookieToken, tokenSecret);
+      if (
+        cookiePayload &&
+        cookiePayload.roomCode === roomCode &&
+        cookiePayload.participantId !== bearerPayload.participantId
+      ) {
+        throw new AppError('UNAUTHORIZED');
+      }
+    }
+    selectedParticipantId = bearerPayload.participantId;
+  } else if (cookieToken) {
+    const cookiePayload = verifySessionToken(cookieToken, tokenSecret);
+    if (!cookiePayload || cookiePayload.roomCode !== roomCode) {
+      throw new AppError('UNAUTHORIZED');
+    }
+    selectedParticipantId = cookiePayload.participantId;
+  } else {
     throw new AppError('UNAUTHORIZED');
   }
 
   const onlineIds = wsHub.getOnlineParticipantIds(roomCode);
-  const participant = await repo.getParticipantById(roomCode, payload.participantId, onlineIds);
+  const participant = await repo.getParticipantById(roomCode, selectedParticipantId, onlineIds);
   if (!participant) {
     throw new AppError('UNAUTHORIZED');
   }

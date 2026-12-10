@@ -5,6 +5,7 @@
 
 export const CANONICAL_ERROR_CODES = [
   'INVALID_PIN',
+  'INVALID_INVITE',
   'ROOM_ALREADY_EXISTS',
   'ROOM_NOT_FOUND',
   'UNAUTHORIZED',
@@ -241,6 +242,8 @@ export interface JoinRoomRequest {
   nickname: string;
   avatarColor?: string;
   resumeToken?: string;
+  inviteKey?: string;
+  hostPin?: string;
 }
 
 export interface JoinRoomResponse {

@@ -17,11 +17,11 @@ import type {
   ImportRoomResponse,
   JoinRoomRequest,
   JoinRoomResponse,
-  ListRoomsResponse,
   PlaybackWatchSessionRequest,
   ReviewMutationResponse,
   RoomBackupPayload,
   RoomExistsResponse,
+  RoomInviteResponse,
   SetSeenBeforeResponse,
   SetWatchedResponse,
   TmdbSearchResponse,
@@ -77,6 +77,7 @@ export class HttpClient {
       res = await fetch(`${this.baseUrl}${path}`, {
         method,
         headers,
+        credentials: 'include',
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: AbortSignal.timeout(opts.timeoutMs ?? 45_000),
       });
@@ -132,18 +133,31 @@ export class HttpClient {
     );
   }
 
-  listRooms(): Promise<ListRoomsResponse> {
-    return this.request<ListRoomsResponse>('GET', '/api/rooms');
-  }
-
   createRoom(input: CreateRoomRequest): Promise<CreateRoomResponse> {
     return this.request<CreateRoomResponse>('POST', '/api/rooms', { body: input });
   }
 
-  roomExists(code: string): Promise<RoomExistsResponse> {
+  roomExists(code: string, inviteKey?: string): Promise<RoomExistsResponse> {
+    const qs = inviteKey ? `?inviteKey=${encodeURIComponent(inviteKey)}` : '';
     return this.request<RoomExistsResponse>(
       'GET',
-      `/api/rooms/${encodeURIComponent(code)}/exists`
+      `/api/rooms/${encodeURIComponent(code)}/exists${qs}`
+    );
+  }
+
+  getInviteKey(code: string, token: string): Promise<RoomInviteResponse> {
+    return this.request<RoomInviteResponse>(
+      'GET',
+      `/api/rooms/${encodeURIComponent(code)}/invite`,
+      { token }
+    );
+  }
+
+  rotateInviteKey(code: string, token: string): Promise<RoomInviteResponse> {
+    return this.request<RoomInviteResponse>(
+      'POST',
+      `/api/rooms/${encodeURIComponent(code)}/invite/rotate`,
+      { token }
     );
   }
 

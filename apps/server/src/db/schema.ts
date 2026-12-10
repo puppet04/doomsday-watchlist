@@ -16,6 +16,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     spotlight_movie_id TEXT,
     spotlight_host_id TEXT,
     spotlight_updated_at INTEGER NOT NULL DEFAULT 0,
+    invite_key TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,

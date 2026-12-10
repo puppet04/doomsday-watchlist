@@ -20,7 +20,6 @@ import {
   type RoomBackupPayload,
   type RoomSettings,
   type RoomSnapshot,
-  type RoomSummary,
   type SpotlightState,
   type UniverseAverage,
   type VoteTallyItem,
@@ -29,7 +28,12 @@ import {
   type WatchedEntry,
 } from '@doomsday/shared';
 import { AppError } from '../errors.js';
-import { hashHostPin } from '../services/authService.js';
+import {
+  generateInviteKey,
+  hashHostPin,
+  verifyHostPin,
+  verifyInviteKey,
+} from '../services/authService.js';
 import type { DbAdapter, DbExecutor } from './adapter.js';
 
 interface RoomRow {
@@ -49,6 +53,7 @@ interface RoomRow {
   spotlight_movie_id: string | null;
   spotlight_host_id: string | null;
   spotlight_updated_at: number;
+  invite_key: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -576,41 +581,6 @@ export class RoomRepository {
     return this.buildRoomSnapshot(this.db, roomCode, viewerParticipantId, onlineIds, true);
   }
 
-  async listRooms(
-    getOnlineCount: (code: string) => number,
-    limit = 25
-  ): Promise<RoomSummary[]> {
-    const rows = await this.db.queryAll<{
-      code: string;
-      title: string;
-      updated_at: number;
-      participant_count: number;
-      watched_count: number;
-      total_movies: number;
-    }>(
-      `SELECT
-         r.code,
-         r.title,
-         r.updated_at,
-         (SELECT COUNT(*) FROM participants p WHERE p.room_code = r.code) AS participant_count,
-         (SELECT COUNT(*) FROM watched_items w WHERE w.room_code = r.code) AS watched_count,
-         (SELECT COUNT(*) FROM room_movies m WHERE m.room_code = r.code) AS total_movies
-       FROM rooms r
-       ORDER BY r.updated_at DESC
-       LIMIT ?`,
-      [limit]
-    );
-    return rows.map((row) => ({
-      code: row.code,
-      title: row.title,
-      participantCount: Number(row.participant_count ?? 0),
-      onlineCount: getOnlineCount(row.code),
-      watchedCount: Number(row.watched_count ?? 0),
-      totalMovies: Number(row.total_movies ?? 0),
-      updatedAt: Number(row.updated_at),
-    }));
-  }
-
   async createRoom(
     input: {
       code?: string;
@@ -618,14 +588,16 @@ export class RoomRepository {
       avatarColor?: string;
       hostPin: string;
       targetDate?: string;
+      requireInviteKey?: boolean;
     },
     onlineIds: ReadonlySet<string>
-  ): Promise<{ room: RoomSnapshot; participant: Participant }> {
+  ): Promise<{ room: RoomSnapshot; participant: Participant; inviteKey: string | null }> {
     const now = Date.now();
     const pinHash = hashHostPin(input.hostPin);
     const avatarColor = input.avatarColor ?? randomAvatarColor();
     const targetDate = input.targetDate ?? DEFAULT_TARGET_DATE;
     const roomTitle = 'Maratona Vingadores: Doomsday';
+    const inviteKey = input.requireInviteKey ? generateInviteKey() : null;
 
     return this.db.transaction(async (tx) => {
       let roomCode = input.code ? sanitizeRoomCode(input.code) : '';
@@ -653,9 +625,9 @@ export class RoomRepository {
           code, title, host_pin_hash, version, lock_progress, blind_voting, target_date,
           loki_mode, voting_status, voting_blind, voting_winner_movie_id, voting_tied_ids_json,
           spotlight_active, spotlight_movie_id, spotlight_host_id, spotlight_updated_at,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, 1, 0, 0, ?, 'full', 'closed', 0, NULL, '[]', 0, NULL, NULL, 0, ?, ?)`,
-        [roomCode, roomTitle, pinHash, targetDate, now, now]
+          invite_key, created_at, updated_at
+        ) VALUES (?, ?, ?, 1, 0, 0, ?, 'full', 'closed', 0, NULL, '[]', 0, NULL, NULL, 0, ?, ?, ?)`,
+        [roomCode, roomTitle, pinHash, targetDate, inviteKey, now, now]
       );
 
       const participantId = crypto.randomUUID();
@@ -797,16 +769,39 @@ export class RoomRepository {
         ],
       };
 
-      return { room, participant };
+      return { room, participant, inviteKey };
     });
+  }
+
+  async getInviteKey(roomCode: string): Promise<string | null> {
+    const room = await this.requireRoom(this.db, roomCode);
+    return room.invite_key ?? null;
+  }
+
+  async rotateInviteKey(roomCode: string): Promise<string> {
+    const nextKey = generateInviteKey();
+    const now = Date.now();
+    await this.db.transaction(async (tx) => {
+      await this.requireRoom(tx, roomCode);
+      await tx.execute('UPDATE rooms SET invite_key = ?, updated_at = ? WHERE code = ?', [
+        nextKey,
+        now,
+        roomCode,
+      ]);
+    });
+    return nextKey;
   }
 
   async roomExists(
     code: string,
-    onlineCount: number
+    onlineCount: number,
+    inviteKey?: string
   ): Promise<{ exists: boolean; title?: string; onlineCount?: number }> {
     const room = await this.findRoom(this.db, code);
     if (!room) {
+      return { exists: false };
+    }
+    if (room.invite_key && !verifyInviteKey(inviteKey, room.invite_key)) {
       return { exists: false };
     }
     return {
@@ -822,33 +817,61 @@ export class RoomRepository {
       nickname: string;
       avatarColor?: string;
       resumeParticipantId?: string;
+      cookieParticipantId?: string;
+      inviteKey?: string;
+      hostPin?: string;
+      onPinFailure?: () => void;
+      onPinSuccess?: () => void;
+      onInvalidInvite?: () => void;
     },
     onlineIds: ReadonlySet<string>
   ): Promise<{ room: RoomSnapshot; participant: Participant; joinedNew: boolean }> {
     const now = Date.now();
     const { participantId, joinedNew } = await this.db.transaction(async (tx) => {
-      await this.requireRoom(tx, code);
+      const roomRow = await this.requireRoom(tx, code);
+
+      let authenticatedAsHost = false;
+      if (input.hostPin) {
+        const pinValid = verifyHostPin(input.hostPin, roomRow.host_pin_hash);
+        if (!pinValid) {
+          input.onPinFailure?.();
+          throw new AppError('INVALID_PIN');
+        }
+        input.onPinSuccess?.();
+        authenticatedAsHost = true;
+      }
+
+      const candidateResumeId = input.resumeParticipantId ?? input.cookieParticipantId;
+      const existing = candidateResumeId
+        ? await this.findParticipant(tx, code, candidateResumeId)
+        : undefined;
+
+      if (roomRow.invite_key && !existing && !authenticatedAsHost) {
+        if (!verifyInviteKey(input.inviteKey, roomRow.invite_key)) {
+          input.onInvalidInvite?.();
+          throw new AppError('INVALID_INVITE');
+        }
+      }
 
       let pid = '';
       let isNew = true;
 
-      if (input.resumeParticipantId) {
-        const existing = await this.findParticipant(tx, code, input.resumeParticipantId);
-        if (existing) {
-          pid = existing.id;
-          isNew = false;
-          await tx.execute(
-            `UPDATE participants SET nickname = ?, avatar_color = ?, last_seen_at = ?
-             WHERE room_code = ? AND id = ?`,
-            [
-              input.nickname || existing.nickname,
-              input.avatarColor ?? existing.avatar_color,
-              now,
-              code,
-              pid,
-            ]
-          );
-        }
+      if (existing) {
+        pid = existing.id;
+        isNew = false;
+        const nextIsHost = authenticatedAsHost ? 1 : existing.is_host;
+        await tx.execute(
+          `UPDATE participants SET nickname = ?, avatar_color = ?, is_host = ?, last_seen_at = ?
+           WHERE room_code = ? AND id = ?`,
+          [
+            input.nickname || existing.nickname,
+            input.avatarColor ?? existing.avatar_color,
+            nextIsHost,
+            now,
+            code,
+            pid,
+          ]
+        );
       }
 
       if (!pid) {
@@ -856,15 +879,17 @@ export class RoomRepository {
         const avatarColor = input.avatarColor ?? randomAvatarColor();
         await tx.execute(
           `INSERT INTO participants (id, room_code, nickname, avatar_color, is_host, last_seen_at, created_at)
-           VALUES (?, ?, ?, ?, 0, ?, ?)`,
-          [pid, code, input.nickname, avatarColor, now, now]
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [pid, code, input.nickname, avatarColor, authenticatedAsHost ? 1 : 0, now, now]
         );
         await this.appendActivity(
           tx,
           code,
           'participant_joined',
           input.nickname,
-          `${input.nickname} entrou na sala.`,
+          authenticatedAsHost
+            ? `${input.nickname} entrou na sala como Host.`
+            : `${input.nickname} entrou na sala.`,
           null,
           now
         );

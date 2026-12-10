@@ -21,7 +21,6 @@ import {
   type Review,
   type RoomBackupPayload,
   type RoomSnapshot,
-  type RoomSummary,
   type TmdbSearchResult,
   type UpdateSettingsRequest,
   type WsServerEvent,
@@ -49,12 +48,20 @@ import { RoomWsClient, type WsConnectionStatus } from '../api/wsClient';
 
 const SESSION_PREFIX = 'doomsday_session_v1:';
 const LAST_ROOM_KEY = 'doomsday_last_room_v1';
+const RECENT_ROOMS_KEY = 'doomsday_recent_rooms_v1';
 
 interface StoredSession {
   roomCode: string;
   token: string;
   participantId: string;
   nickname: string;
+}
+
+export interface RecentRoomItem {
+  code: string;
+  nickname: string;
+  isHost: boolean;
+  lastVisitedAt: number;
 }
 
 export interface ToastItem {
@@ -110,12 +117,80 @@ function saveStoredSession(session: StoredSession): void {
   }
 }
 
+function removeStoredSession(roomCode: string): void {
+  try {
+    localStorage.removeItem(`${SESSION_PREFIX}${roomCode}`);
+    if (localStorage.getItem(LAST_ROOM_KEY) === roomCode) {
+      localStorage.removeItem(LAST_ROOM_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function clearLastRoom(): void {
   try {
     localStorage.removeItem(LAST_ROOM_KEY);
   } catch {
     // ignore
   }
+}
+
+function readRecentRooms(): RecentRoomItem[] {
+  try {
+    const raw = localStorage.getItem(RECENT_ROOMS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: RecentRoomItem[] = [];
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof item.code === 'string' &&
+        typeof item.nickname === 'string' &&
+        typeof item.lastVisitedAt === 'number'
+      ) {
+        const sanitized = sanitizeRoomCode(item.code);
+        if (sanitized && readStoredSession(sanitized)) {
+          valid.push({
+            code: sanitized,
+            nickname: item.nickname,
+            isHost: Boolean(item.isHost),
+            lastVisitedAt: item.lastVisitedAt,
+          });
+        }
+      }
+    }
+    return valid.sort((a, b) => b.lastVisitedAt - a.lastVisitedAt).slice(0, 15);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentRoomEntry(entry: RecentRoomItem): RecentRoomItem[] {
+  const existing = readRecentRooms().filter((r) => r.code !== entry.code);
+  const next = [entry, ...existing].slice(0, 15);
+  try {
+    localStorage.setItem(RECENT_ROOMS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+function removeRecentRoomEntry(code: string): RecentRoomItem[] {
+  const sanitized = sanitizeRoomCode(code);
+  if (sanitized) {
+    removeStoredSession(sanitized);
+  }
+  const next = readRecentRooms().filter((r) => r.code !== sanitized);
+  try {
+    localStorage.setItem(RECENT_ROOMS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
 }
 
 function getRoomCodeFromUrl(): string {
@@ -127,11 +202,34 @@ function getRoomCodeFromUrl(): string {
   return sanitizeRoomCode(hashCode);
 }
 
+function readInviteKeyFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('convite') ?? params.get('invite') ?? '';
+  return raw.trim();
+}
+
+function stripInviteKeyFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('convite') || url.searchParams.has('invite')) {
+      url.searchParams.delete('convite');
+      url.searchParams.delete('invite');
+      window.history.replaceState({}, '', url.toString());
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function syncRoomCodeToUrl(roomCode: string): void {
   if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
     url.searchParams.set('sala', roomCode);
+    url.searchParams.delete('convite');
+    url.searchParams.delete('invite');
     window.history.replaceState({}, '', url.toString());
   } catch {
     // ignore
@@ -163,8 +261,7 @@ interface RoomContextValue {
   health: HealthResponse | null;
   checkingBackend: boolean;
   backendReachable: boolean;
-  availableRooms: RoomSummary[];
-  loadingRooms: boolean;
+  recentRooms: RecentRoomItem[];
   isSoloMode: boolean;
   room: RoomSnapshot | null;
   me: Participant | null;
@@ -182,6 +279,8 @@ interface RoomContextValue {
   lobbyCancelable: boolean;
   lobbyInitialTab: 'create' | 'join';
   lobbyPrefillCode: string;
+  lobbyPrefillInviteKey: string;
+  inviteKey: string | null;
   openSwitchRoomModal: () => void;
   closeLobbyModal: () => void;
   viewMode: 'grid' | 'slides';
@@ -195,14 +294,21 @@ interface RoomContextValue {
   setActiveReviewMovieId: (movieId: string | null) => void;
   showToast: (message: string, tone?: ToastItem['tone']) => void;
   updateBackendApiUrl: (url: string) => Promise<boolean>;
-  refreshAvailableRooms: () => Promise<void>;
+  removeRecentRoom: (code: string) => void;
+  ensureInviteKey: () => Promise<string | null>;
+  rotateInviteKey: () => Promise<string | null>;
   retryBackendCheck: () => Promise<boolean>;
   createRoom: (input: {
     code?: string;
     nickname: string;
     hostPin: string;
   }) => Promise<void>;
-  joinRoom: (input: { code: string; nickname: string; hostPin?: string }) => Promise<void>;
+  joinRoom: (input: {
+    code: string;
+    nickname: string;
+    hostPin?: string;
+    inviteKey?: string;
+  }) => Promise<void>;
   hasSavedRoomSession: (code: string) => boolean;
   reenterSavedRoom: (code: string) => Promise<boolean>;
   enterSoloMode: (nickname?: string) => void;
@@ -283,8 +389,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     !endpointConfig.isStaticWithoutBackend
   );
   const [backendReachable, setBackendReachable] = useState(false);
-  const [availableRooms, setAvailableRooms] = useState<RoomSummary[]>([]);
-  const [loadingRooms, setLoadingRooms] = useState(false);
+  const [recentRooms, setRecentRooms] = useState<RecentRoomItem[]>(() => readRecentRooms());
+  const [inviteKey, setInviteKey] = useState<string | null>(null);
   const [isSoloMode, setIsSoloMode] = useState(false);
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [participantId, setParticipantId] = useState<string | null>(null);
@@ -304,6 +410,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     getRoomCodeFromUrl() ? 'join' : 'create'
   );
   const [lobbyPrefillCode, setLobbyPrefillCode] = useState(() => getRoomCodeFromUrl());
+  const [lobbyPrefillInviteKey, setLobbyPrefillInviteKey] = useState(() => readInviteKeyFromUrl());
 
   const [viewMode, setViewMode] = useState<'grid' | 'slides'>('grid');
   const [slideIndex, setSlideIndex] = useState(0);
@@ -663,6 +770,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 
     async function bootstrap(): Promise<void> {
       const urlCode = getRoomCodeFromUrl();
+      const urlInvite = readInviteKeyFromUrl();
       let reachable = false;
       let probedHealth: HealthResponse | null = null;
 
@@ -677,6 +785,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       }
 
       if (cancelled) return;
+      stripInviteKeyFromUrl();
       setHealth(probedHealth);
       setBackendReachable(reachable);
       setCheckingBackend(false);
@@ -698,18 +807,29 @@ export function RoomProvider({ children }: { children: ReactNode }) {
             try {
               const snap = await http.getRoom(candidateCode, saved.token);
               if (!cancelled) {
+                const meNow = snap.room.participants.find((p) => p.id === saved.participantId);
                 setIsSoloMode(false);
                 setSoloModeSavedActive(false);
                 setRoom(snap.room);
                 setParticipantId(saved.participantId);
                 setToken(saved.token);
                 setClockOffsetMs(snap.serverTime - Date.now());
+                setRecentRooms(
+                  saveRecentRoomEntry({
+                    code: snap.room.code,
+                    nickname: meNow?.nickname ?? saved.nickname,
+                    isHost: Boolean(meNow?.isHost),
+                    lastVisitedAt: Date.now(),
+                  })
+                );
+                setLobbyPrefillInviteKey('');
                 syncRoomCodeToUrl(snap.room.code);
                 setLobbyOpen(false);
                 setBootstrapping(false);
                 return;
               }
             } catch {
+              setInviteKey(null);
               if (!urlCode) {
                 clearLastRoom();
               }
@@ -718,7 +838,9 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         }
 
         if (!cancelled) {
+          setInviteKey(null);
           setLobbyPrefillCode(urlCode);
+          setLobbyPrefillInviteKey(urlInvite);
           setLobbyInitialTab(urlCode ? 'join' : 'create');
           setLobbyCancelable(false);
           setLobbyOpen(true);
@@ -731,6 +853,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       if (isSoloModeSavedActive()) {
         const solo = loadSoloSnapshot();
         if (!cancelled) {
+          setInviteKey(null);
           setIsSoloMode(true);
           setRoom(solo);
           setParticipantId(getSoloMe(solo).id);
@@ -742,7 +865,9 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       }
 
       if (!cancelled) {
+        setInviteKey(null);
         setLobbyPrefillCode(urlCode);
+        setLobbyPrefillInviteKey(urlInvite);
         setLobbyInitialTab(urlCode ? 'join' : 'create');
         setLobbyCancelable(false);
         setLobbyOpen(true);
@@ -756,26 +881,48 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     };
   }, [endpointConfig.isStaticWithoutBackend, http]);
 
-  const refreshAvailableRooms = useCallback(async () => {
-    if (endpointConfig.isStaticWithoutBackend) {
-      setAvailableRooms([]);
+  useEffect(() => {
+    if (isSoloMode || !room?.code || !token || !me?.isHost) {
+      setInviteKey(null);
       return;
     }
-    setLoadingRooms(true);
-    try {
-      const res = await http.listRooms();
-      setAvailableRooms(res.rooms);
-    } catch {
-      // ignore transient room list errors
-    } finally {
-      setLoadingRooms(false);
-    }
-  }, [endpointConfig.isStaticWithoutBackend, http]);
+    let cancelled = false;
+    void http
+      .getInviteKey(room.code, token)
+      .then((res) => {
+        if (!cancelled) {
+          setInviteKey(res.inviteKey ?? null);
+        }
+      })
+      .catch(() => {
+        // ignore transient invite fetch errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [http, isSoloMode, me?.isHost, room?.code, token]);
 
-  useEffect(() => {
-    if (!lobbyOpen || !backendReachable || endpointConfig.isStaticWithoutBackend) return;
-    void refreshAvailableRooms();
-  }, [backendReachable, endpointConfig.isStaticWithoutBackend, lobbyOpen, refreshAvailableRooms]);
+  const removeRecentRoom = useCallback((code: string) => {
+    setRecentRooms(removeRecentRoomEntry(code));
+  }, []);
+
+  const ensureInviteKey = useCallback(async (): Promise<string | null> => {
+    if (isSoloMode || !room?.code || !token || !me?.isHost) return null;
+    if (inviteKey) return inviteKey;
+    const res = await http.getInviteKey(room.code, token);
+    const nextKey = res.inviteKey ?? null;
+    setInviteKey(nextKey);
+    return nextKey;
+  }, [http, inviteKey, isSoloMode, me?.isHost, room?.code, token]);
+
+  const rotateInviteKey = useCallback(async (): Promise<string | null> => {
+    if (isSoloMode || !room?.code || !token || !me?.isHost) return null;
+    const res = await http.rotateInviteKey(room.code, token);
+    const nextKey = res.inviteKey ?? null;
+    setInviteKey(nextKey);
+    showToast('Novo link de convite gerado! O link anterior foi revogado.', 'success');
+    return nextKey;
+  }, [http, isSoloMode, me?.isHost, room?.code, showToast, token]);
 
   const retryBackendCheck = useCallback(async (): Promise<boolean> => {
     if (endpointConfig.isStaticWithoutBackend) return false;
@@ -785,9 +932,6 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       const reachable = h.status === 'ok';
       setHealth(h);
       setBackendReachable(reachable);
-      if (reachable) {
-        void refreshAvailableRooms();
-      }
       return reachable;
     } catch {
       setHealth(null);
@@ -796,7 +940,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     } finally {
       setCheckingBackend(false);
     }
-  }, [endpointConfig.isStaticWithoutBackend, http, refreshAvailableRooms]);
+  }, [endpointConfig.isStaticWithoutBackend, http]);
 
   const updateBackendApiUrl = useCallback(
     async (rawUrl: string): Promise<boolean> => {
@@ -832,6 +976,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         ...(input.code ? { code: sanitizeRoomCode(input.code) } : {}),
         nickname: input.nickname.trim(),
         hostPin: input.hostPin.trim(),
+        requireInviteKey: true,
       });
       setBackendReachable(true);
       setCheckingBackend(false);
@@ -843,6 +988,16 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         participantId: res.participant.id,
         nickname: res.participant.nickname,
       });
+      setRecentRooms(
+        saveRecentRoomEntry({
+          code: res.room.code,
+          nickname: res.participant.nickname,
+          isHost: true,
+          lastVisitedAt: Date.now(),
+        })
+      );
+      setInviteKey(res.inviteKey ?? null);
+      setLobbyPrefillInviteKey('');
       setRoom(res.room);
       setParticipantId(res.participant.id);
       setToken(res.token);
@@ -854,15 +1009,19 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   );
 
   const joinRoom = useCallback(
-    async (input: { code: string; nickname: string; hostPin?: string }) => {
+    async (input: { code: string; nickname: string; hostPin?: string; inviteKey?: string }) => {
       const code = sanitizeRoomCode(input.code);
       if (!code) {
         throw new ApiClientError(400, 'VALIDATION_ERROR', 'Informe o código da sala.');
       }
       const existingSession = readStoredSession(code);
+      const trimmedPin = input.hostPin?.trim();
+      const trimmedInvite = input.inviteKey?.trim();
       const res = await http.joinRoom(code, {
         nickname: input.nickname.trim(),
         ...(existingSession?.token ? { resumeToken: existingSession.token } : {}),
+        ...(trimmedInvite ? { inviteKey: trimmedInvite } : {}),
+        ...(trimmedPin ? { hostPin: trimmedPin } : {}),
       });
       saveStoredSession({
         roomCode: res.room.code,
@@ -871,28 +1030,25 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         nickname: res.participant.nickname,
       });
 
-      let finalRoom = res.room;
-      let enteredAsHost = res.participant.isHost;
-      const trimmedPin = input.hostPin?.trim();
-      if (trimmedPin && !enteredAsHost) {
-        await http.hostAuth(res.room.code, res.token, trimmedPin);
-        enteredAsHost = true;
-        finalRoom = {
-          ...finalRoom,
-          participants: finalRoom.participants.map((p) =>
-            p.id === res.participant.id ? { ...p, isHost: true } : p
-          ),
-        };
-      }
-
+      const enteredAsHost = res.participant.isHost;
+      setRecentRooms(
+        saveRecentRoomEntry({
+          code: res.room.code,
+          nickname: res.participant.nickname,
+          isHost: enteredAsHost,
+          lastVisitedAt: Date.now(),
+        })
+      );
+      setInviteKey(null);
+      setLobbyPrefillInviteKey('');
       setBackendReachable(true);
       setCheckingBackend(false);
       setIsSoloMode(false);
       setSoloModeSavedActive(false);
-      setRoom(finalRoom);
+      setRoom(res.room);
       setParticipantId(res.participant.id);
       setToken(res.token);
-      syncRoomCodeToUrl(finalRoom.code);
+      syncRoomCodeToUrl(res.room.code);
       setLobbyOpen(false);
       showToast(enteredAsHost ? 'Conectado à sala como Host!' : 'Conectado à sala!', 'success');
     },
@@ -912,18 +1068,28 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       if (!saved) return false;
       try {
         const snap = await http.getRoom(saved.roomCode, saved.token);
+        const meNow = snap.room.participants.find((p) => p.id === saved.participantId);
         setBackendReachable(true);
         setCheckingBackend(false);
         setIsSoloMode(false);
         setSoloModeSavedActive(false);
         saveStoredSession(saved);
+        setRecentRooms(
+          saveRecentRoomEntry({
+            code: snap.room.code,
+            nickname: meNow?.nickname ?? saved.nickname,
+            isHost: Boolean(meNow?.isHost),
+            lastVisitedAt: Date.now(),
+          })
+        );
+        setInviteKey(null);
+        setLobbyPrefillInviteKey('');
         setRoom(snap.room);
         setParticipantId(saved.participantId);
         setToken(saved.token);
         setClockOffsetMs(snap.serverTime - Date.now());
         syncRoomCodeToUrl(snap.room.code);
         setLobbyOpen(false);
-        const meNow = snap.room.participants.find((p) => p.id === saved.participantId);
         showToast(meNow?.isHost ? 'Reconectado como Host!' : 'Reconectado à sala!', 'success');
         return true;
       } catch {
@@ -946,6 +1112,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
             }
           : existing;
       saveSoloSnapshot(chosen);
+      setInviteKey(null);
       setSoloModeSavedActive(true);
       setIsSoloMode(true);
       setRoom(chosen);
@@ -961,6 +1128,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     setLobbyCancelable(Boolean(room));
     setLobbyInitialTab('join');
     setLobbyPrefillCode('');
+    setLobbyPrefillInviteKey('');
     setLobbyOpen(true);
   }, [room]);
 
@@ -996,6 +1164,17 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       await http.hostAuth(code, authToken, pin);
       const snap = await http.getRoom(code, authToken);
       setRoom(snap.room);
+      const meNow = snap.room.participants.find((p) => p.id === participantIdRef.current);
+      if (meNow) {
+        setRecentRooms(
+          saveRecentRoomEntry({
+            code: snap.room.code,
+            nickname: meNow.nickname,
+            isHost: true,
+            lastVisitedAt: Date.now(),
+          })
+        );
+      }
       showToast('Modo Host ativado!', 'success');
     },
     [http, isSoloMode, room, showToast, token]
@@ -1007,6 +1186,18 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     await http.hostLeave(code, authToken);
     const snap = await http.getRoom(code, authToken);
     setRoom(snap.room);
+    setInviteKey(null);
+    const meNow = snap.room.participants.find((p) => p.id === participantIdRef.current);
+    if (meNow) {
+      setRecentRooms(
+        saveRecentRoomEntry({
+          code: snap.room.code,
+          nickname: meNow.nickname,
+          isHost: false,
+          lastVisitedAt: Date.now(),
+        })
+      );
+    }
     showToast('Você saiu do Modo Host.', 'info');
   }, [http, isSoloMode, room, showToast, token]);
 
@@ -1800,8 +1991,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     health,
     checkingBackend,
     backendReachable,
-    availableRooms,
-    loadingRooms,
+    recentRooms,
     isSoloMode,
     room,
     me,
@@ -1819,6 +2009,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     lobbyCancelable,
     lobbyInitialTab,
     lobbyPrefillCode,
+    lobbyPrefillInviteKey,
+    inviteKey,
     openSwitchRoomModal,
     closeLobbyModal,
     viewMode,
@@ -1832,7 +2024,9 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     setActiveReviewMovieId,
     showToast,
     updateBackendApiUrl,
-    refreshAvailableRooms,
+    removeRecentRoom,
+    ensureInviteKey,
+    rotateInviteKey,
     retryBackendCheck,
     createRoom,
     joinRoom,

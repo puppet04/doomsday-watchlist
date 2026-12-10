@@ -113,3 +113,68 @@ export class PinRateLimiter {
     this.buckets.delete(key);
   }
 }
+
+export class SlidingWindowRateLimiter {
+  private readonly buckets = new Map<string, number[]>();
+
+  constructor(
+    private readonly maxAttempts: number,
+    private readonly windowMs: number
+  ) {}
+
+  private prune(key: string, now: number): number[] {
+    const windowStart = now - this.windowMs;
+    const list = (this.buckets.get(key) ?? []).filter((ts) => ts > windowStart);
+    if (list.length === 0) {
+      this.buckets.delete(key);
+    } else {
+      this.buckets.set(key, list);
+    }
+    return list;
+  }
+
+  assertAllowed(key: string, now: number = Date.now()): void {
+    const attempts = this.prune(key, now);
+    if (attempts.length >= this.maxAttempts) {
+      throw new AppError('RATE_LIMITED');
+    }
+  }
+
+  recordAttempt(key: string, now: number = Date.now()): void {
+    const attempts = this.prune(key, now);
+    attempts.push(now);
+    this.buckets.set(key, attempts);
+  }
+
+  clear(key: string): void {
+    this.buckets.delete(key);
+  }
+}
+
+export function generateInviteKey(): string {
+  return crypto.randomBytes(16).toString('base64url');
+}
+
+export function verifyInviteKey(
+  provided: string | undefined,
+  expected: string | null | undefined
+): boolean {
+  if (!provided || !expected) return false;
+  const trimmedProvided = provided.trim();
+  if (!trimmedProvided) return false;
+  const a = Buffer.from(trimmedProvided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function isLoopbackIp(ip: string | undefined): boolean {
+  if (!ip) return true;
+  const normalized = ip.trim().toLowerCase();
+  return (
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '::ffff:127.0.0.1'
+  );
+}
+

@@ -27,7 +27,7 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 
 1. **Abra o site:** acesse **[puppet04.github.io/doomsday-watchlist](https://puppet04.github.io/doomsday-watchlist/)**.
 2. **Crie uma sala:** na aba **Criar Sala**, escolha seu apelido e defina um **PIN do Host** (4 a 6 dígitos) para controlar a votação, os filmes extras e o modo apresentação.
-3. **Chame a galera:** clique em **Copiar Convite** no topo da tela e envie o link (`?sala=CODIGO`) na call. Seus amigos entram direto só colocando o apelido.
+3. **Chame a galera:** só o Host vê o botão **Copiar Convite** no topo da tela e compartilha o link privado (`?sala=CODIGO&convite=CHAVE`) na call (com opção de revogar e gerar **Novo Convite** no Painel do Host).
 4. **Assistam juntos:** votem no próximo filme, cliquem em **"🍿 Tô pronto!"**, sincronizem a contagem **`3, 2, 1, PLAY!`** e avaliem ao final.
 
 > **Nota sobre o plano gratuito do servidor:** como o backend roda gratuitamente no Render, após ~15 minutos sem uso o container hiberna. O **primeiro carregamento** após um tempo parado pode levar cerca de **30 a 50 segundos** para acordar; depois disso, tudo roda em tempo real e **nenhum dado é perdido** (tudo fica salvo em nuvem no banco Turso).
@@ -92,17 +92,18 @@ doomsday-watchlist/
 | **Banco de Dados** | Turso (`@libsql/client`), SQLite WAL (`better-sqlite3`) | Persistência gratuita em nuvem no Render (sem resetar dados) e banco local rápido para desenvolvimento. |
 | **Mídia & APIs Externas** | TMDB Image CDN (`image.tmdb.org`), API REST do TMDB (busca opcional de títulos extras) | Pôsteres oficiais em alta resolução com fallback SVG automático e busca opcional de filmes extras. |
 | **Infraestrutura & Deploy** | GitHub Pages, GitHub Actions, Render (Docker Blueprint), Cloudflare Tunnel (`cloudflared`) | Hospedagem 100% gratuita para frontend + backend + banco em nuvem, sem custos fixos. |
-| **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **39 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS e fallback offline. |
+| **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **40 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS e fallback offline. |
 | **Workflow & Ferramentas** | Google Antigravity, Google Gemini, Git | Apoio na prototipagem inicial, aceleração do desenvolvimento, revisão técnica e validação de cenários de teste. |
 
 ---
 
 ## Segurança & Confiabilidade
 
-- **PIN do Host seguro:** armazenado com hash criptográfico `scrypt` + comparação `timingSafeEqual` e bloqueio contra força bruta (`429 RATE_LIMITED` após 5 tentativas/minuto).
-- **Sessões assinadas por sala:** tokens `HMAC-SHA256` validados em comparação canônica em tempo constante tanto no REST quanto no primeiro frame WebSocket (sobrevive a recarregamentos `F5`).
-- **Blind Voting real:** os votos ficam isolados no backend e a API omite `tallies` e escolhas individuais até a transição oficial de revelação.
-- **Neutralização de XSS e sanitização:** validação rigorosa via **Zod** em todas as entradas, bloqueio de URLs `javascript:` e sanitização recursiva no export JSON (zero vazamento de tokens ou hashes).
+- **Links privados com chave de 128 bits & rotação:** cada sala possui uma `invite_key` criptográfica exigida no link (`?sala=CODIGO&convite=CHAVE`) para entrar como convidado — alterando apenas `?sala=...` no navegador ou F12 o servidor bloqueia com `403 INVALID_INVITE`. Só o Host vê **Copiar Convite** e pode invalidar o link antigo a qualquer momento com **Novo Convite**.
+- **Sem listagem pública nem descoberta de salas (anti-enumeração):** não existe endpoint de catálogo global (`GET /api/rooms` removido), consultas `/exists` sem chave válida respondem `exists: false` e o painel exibe apenas salas recentes armazenadas localmente no navegador do próprio usuário.
+- **Cookies `HttpOnly` + Sessões `HMAC-SHA256` & CSWSH:** sessões autenticam por token `HMAC-SHA256` e cookie assinado `HttpOnly` (`doomsday_sess`) em tempo constante (`timingSafeEqual`), com bloqueio de origens não autorizadas no handshake WebSocket (`403`) e compatibilidade para o Host recuperar acesso via Código + PIN.
+- **PIN do Host seguro & rate limiting:** PIN armazenado com hash criptográfico `scrypt` e bloqueio automático (`429 RATE_LIMITED`) contra força bruta em PINs, chaves de convite, sondagem de salas e criação em massa.
+- **Blind Voting, headers HTTP & anti-XSS:** votos isolados no servidor até a revelação oficial, validação rigorosa com **Zod** em todas as rotas, headers de segurança (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `HSTS` e `Cache-Control: no-store` nas APIs) e exportação JSON sanitizada sem vazamento de segredos.
 
 ---
 

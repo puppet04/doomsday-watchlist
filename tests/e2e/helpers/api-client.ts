@@ -519,6 +519,18 @@ export class ApiClient {
 
 // ---------- Fast Happy-Path Setup Helpers ----------
 
+const knownRoomInviteKeys = new Map<string, string>();
+
+export function rememberRoomInviteKey(code: string, inviteKey: string): void {
+  if (code && inviteKey) {
+    knownRoomInviteKeys.set(code.toUpperCase(), inviteKey);
+  }
+}
+
+export function getKnownRoomInviteKey(code: string): string | undefined {
+  return knownRoomInviteKeys.get(code.toUpperCase());
+}
+
 export interface RoomWithHost {
   code: string;
   room: RoomSnapshotDto;
@@ -570,10 +582,13 @@ export async function joinAsGuest(
   nickname: string,
   overrides: Partial<Omit<JoinRoomRequest, 'nickname'>> = {},
 ): Promise<JoinedGuest> {
+  const resolvedInviteKey = overrides.inviteKey ?? getKnownRoomInviteKey(code);
   const res = await api.joinRoom(code, {
     nickname,
     ...(overrides.avatarColor ? { avatarColor: overrides.avatarColor } : {}),
     ...(overrides.resumeToken ? { resumeToken: overrides.resumeToken } : {}),
+    ...(resolvedInviteKey ? { inviteKey: resolvedInviteKey } : {}),
+    ...(overrides.hostPin ? { hostPin: overrides.hostPin } : {}),
   });
   if (res.status !== 200 || !res.body?.token || !res.body?.participant) {
     throw new Error(

@@ -152,9 +152,9 @@ function createSampleRoomSnapshot(): RoomSnapshot {
 }
 
 describe('Canonical ErrorCode catalog & ErrorEnvelope', () => {
-  it('maps all 15 canonical ErrorCodes to pt-BR messages and valid HTTP statuses', () => {
-    expect(ERROR_CODES).toHaveLength(15);
-    expect(new Set(ERROR_CODES).size).toBe(15);
+  it('maps all 16 canonical ErrorCodes to pt-BR messages and valid HTTP statuses', () => {
+    expect(ERROR_CODES).toHaveLength(16);
+    expect(new Set(ERROR_CODES).size).toBe(16);
 
     for (const code of ERROR_CODES) {
       expect(ERROR_MESSAGES_PT_BR[code]).toBeTruthy();

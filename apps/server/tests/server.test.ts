@@ -39,10 +39,16 @@ async function apiJson<T = unknown>(
   baseUrl: string,
   method: string,
   route: string,
-  opts: { token?: string; body?: unknown } = {}
-): Promise<{ status: number; body: T }> {
-  const headers: Record<string, string> = {};
+  opts: {
+    token?: string;
+    cookie?: string;
+    headers?: Record<string, string>;
+    body?: unknown;
+  } = {}
+): Promise<{ status: number; body: T; headers: Headers }> {
+  const headers: Record<string, string> = { ...(opts.headers ?? {}) };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  if (opts.cookie) headers.Cookie = opts.cookie;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(`${baseUrl}${route}`, {
     method,
@@ -50,7 +56,7 @@ async function apiJson<T = unknown>(
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   const text = await res.text();
-  return { status: res.status, body: JSON.parse(text) as T };
+  return { status: res.status, body: JSON.parse(text) as T, headers: res.headers };
 }
 
 describe('@doomsday/server integration', () => {
@@ -124,28 +130,8 @@ describe('@doomsday/server integration', () => {
     );
     expect(c1.status).toBe(201);
 
-    const listed = await apiJson<{
-      rooms: Array<{
-        code: string;
-        title: string;
-        participantCount: number;
-        onlineCount: number;
-        watchedCount: number;
-        totalMovies: number;
-        updatedAt: number;
-      }>;
-    }>(baseUrl, 'GET', '/api/rooms');
-    expect(listed.status).toBe(200);
-    const listedRoom = listed.body.rooms.find((r) => r.code === 'ROOM-1');
-    expect(listedRoom).toBeTruthy();
-    expect(listedRoom?.participantCount).toBe(1);
-    expect(listedRoom?.watchedCount).toBe(0);
-    expect(listedRoom?.totalMovies).toBe(13);
-    const listedSerialized = JSON.stringify(listed.body).toLowerCase();
-    expect(listedSerialized).not.toContain('hostpin');
-    expect(listedSerialized).not.toContain('hash');
-    expect(listedSerialized).not.toContain('token');
-    expect(listedSerialized).not.toContain('secret');
+    const listed = await apiJson<{ error: { code: string } }>(baseUrl, 'GET', '/api/rooms');
+    expect(listed.status).toBe(404);
 
     const dup = await apiJson<{ error: { code: string } }>(baseUrl, 'POST', '/api/rooms', {
       body: { code: 'room-1', nickname: 'Other', hostPin: '1234' },
@@ -284,5 +270,254 @@ describe('@doomsday/server integration', () => {
     const jsonText = JSON.stringify(exp.body);
     expect(jsonText).not.toContain('847291');
     expect(jsonText).not.toContain(host.body.token);
+  });
+
+  it('enforces 128-bit inviteKey, HttpOnly cookies, security headers, and WS Origin CSWSH protection', async () => {
+    const { baseUrl } = await startTestServer();
+
+    const created = await apiJson<{
+      room: { code: string };
+      participant: { id: string; isHost: boolean };
+      token: string;
+      inviteKey?: string;
+    }>(baseUrl, 'POST', '/api/rooms', {
+      body: {
+        code: 'INV-1',
+        nickname: 'HostInv',
+        hostPin: '654321',
+        requireInviteKey: true,
+      },
+    });
+    expect(created.status).toBe(201);
+    const originalKey = created.body.inviteKey ?? '';
+    expect(originalKey.length).toBeGreaterThanOrEqual(20);
+
+    // Security headers & HttpOnly session cookie
+    const setCookieHost = created.headers.get('set-cookie') ?? '';
+    expect(setCookieHost).toContain('doomsday_sess=');
+    expect(setCookieHost).toContain('HttpOnly');
+    expect(setCookieHost).toContain('SameSite=Lax');
+    expect(created.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(created.headers.get('x-frame-options')).toBe('DENY');
+    expect(created.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(created.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(created.headers.get('cache-control')).toBe('no-store, private');
+
+    // Exists oracle protection
+    const existsNoKey = await apiJson<{ exists: boolean }>(
+      baseUrl,
+      'GET',
+      '/api/rooms/INV-1/exists'
+    );
+    expect(existsNoKey.status).toBe(200);
+    expect(existsNoKey.body.exists).toBe(false);
+
+    const existsWrongKey = await apiJson<{ exists: boolean }>(
+      baseUrl,
+      'GET',
+      '/api/rooms/INV-1/exists?inviteKey=wrong-key-value'
+    );
+    expect(existsWrongKey.body.exists).toBe(false);
+
+    const existsValidKey = await apiJson<{ exists: boolean; title?: string }>(
+      baseUrl,
+      'GET',
+      `/api/rooms/INV-1/exists?inviteKey=${encodeURIComponent(originalKey)}`
+    );
+    expect(existsValidKey.body.exists).toBe(true);
+
+    // Join blocked without valid inviteKey
+    const blockedNoKey = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/INV-1/join',
+      { body: { nickname: 'Intruder' } }
+    );
+    expect(blockedNoKey.status).toBe(403);
+    expect(blockedNoKey.body.error.code).toBe('INVALID_INVITE');
+
+    const blockedWrongKey = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/INV-1/join',
+      { body: { nickname: 'Intruder', inviteKey: 'wrong-key-value' } }
+    );
+    expect(blockedWrongKey.status).toBe(403);
+    expect(blockedWrongKey.body.error.code).toBe('INVALID_INVITE');
+
+    // Valid inviteKey allows guest join & sets HttpOnly cookie
+    const guestJoin = await apiJson<{
+      room: { code: string };
+      participant: { id: string; isHost: boolean };
+      token: string;
+    }>(baseUrl, 'POST', '/api/rooms/INV-1/join', {
+      body: { nickname: 'GuestOk', inviteKey: originalKey },
+    });
+    expect(guestJoin.status).toBe(200);
+    expect(guestJoin.body.participant.isHost).toBe(false);
+    const guestSetCookie = guestJoin.headers.get('set-cookie') ?? '';
+    expect(guestSetCookie).toContain('doomsday_sess=');
+    const guestCookiePair = guestSetCookie.split(';')[0]!;
+
+    // Cookie-only auth succeeds without Authorization header
+    const viaCookieOnly = await apiJson<{ room: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/rooms/INV-1',
+      { cookie: guestCookiePair }
+    );
+    expect(viaCookieOnly.status).toBe(200);
+    expect(viaCookieOnly.body.room.code).toBe('INV-1');
+
+    // Mismatched Bearer token + another participant's cookie is rejected 401
+    const mismatch = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/rooms/INV-1',
+      { token: created.body.token, cookie: guestCookiePair }
+    );
+    expect(mismatch.status).toBe(401);
+    expect(mismatch.body.error.code).toBe('UNAUTHORIZED');
+
+    // Host can re-enter without inviteKey using Host PIN
+    const hostPinJoin = await apiJson<{
+      participant: { isHost: boolean };
+    }>(baseUrl, 'POST', '/api/rooms/INV-1/join', {
+      body: { nickname: 'HostRecovered', hostPin: '654321' },
+    });
+    expect(hostPinJoin.status).toBe(200);
+    expect(hostPinJoin.body.participant.isHost).toBe(true);
+
+    // Host-only invite endpoints & rotation revoke old key
+    const guestInviteGet = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/rooms/INV-1/invite',
+      { token: guestJoin.body.token }
+    );
+    expect(guestInviteGet.status).toBe(403);
+    expect(guestInviteGet.body.error.code).toBe('FORBIDDEN_HOST_ONLY');
+
+    const guestInviteRotate = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/INV-1/invite/rotate',
+      { token: guestJoin.body.token }
+    );
+    expect(guestInviteRotate.status).toBe(403);
+    expect(guestInviteRotate.body.error.code).toBe('FORBIDDEN_HOST_ONLY');
+
+    const hostInviteGet = await apiJson<{ inviteKey: string | null }>(
+      baseUrl,
+      'GET',
+      '/api/rooms/INV-1/invite',
+      { token: created.body.token }
+    );
+    expect(hostInviteGet.status).toBe(200);
+    expect(hostInviteGet.body.inviteKey).toBe(originalKey);
+
+    const hostRotate = await apiJson<{ inviteKey: string }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/INV-1/invite/rotate',
+      { token: created.body.token }
+    );
+    expect(hostRotate.status).toBe(200);
+    const rotatedKey = hostRotate.body.inviteKey;
+    expect(rotatedKey).toBeTruthy();
+    expect(rotatedKey).not.toBe(originalKey);
+
+    const oldKeyJoin = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/INV-1/join',
+      { body: { nickname: 'LateGuest', inviteKey: originalKey } }
+    );
+    expect(oldKeyJoin.status).toBe(403);
+    expect(oldKeyJoin.body.error.code).toBe('INVALID_INVITE');
+
+    const newKeyJoin = await apiJson<{ participant: { nickname: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/INV-1/join',
+      { body: { nickname: 'NewKeyGuest', inviteKey: rotatedKey } }
+    );
+    expect(newKeyJoin.status).toBe(200);
+    expect(newKeyJoin.body.participant.nickname).toBe('NewKeyGuest');
+
+    // inviteKey never leaks in room snapshot or sanitized export
+    const exp = await apiJson<Record<string, unknown>>(
+      baseUrl,
+      'GET',
+      '/api/rooms/INV-1/export',
+      { token: created.body.token }
+    );
+    expect(exp.status).toBe(200);
+    const serialized = JSON.stringify({ snap: viaCookieOnly.body, exp: exp.body });
+    expect(serialized).not.toContain(originalKey);
+    expect(serialized).not.toContain(rotatedKey);
+    expect(serialized).not.toContain('654321');
+
+    // Invite brute-force rate limit (10 invalid attempts -> 11th returns 429)
+    await apiJson(baseUrl, 'POST', '/api/rooms', {
+      body: {
+        code: 'INV-BRUTE',
+        nickname: 'HostBrute',
+        hostPin: '9988',
+        requireInviteKey: true,
+      },
+    });
+    for (let i = 0; i < 10; i++) {
+      const attempt = await apiJson<{ error: { code: string } }>(
+        baseUrl,
+        'POST',
+        '/api/rooms/INV-BRUTE/join',
+        { body: { nickname: 'Brute', inviteKey: `bad-${i}` } }
+      );
+      expect(attempt.status).toBe(403);
+      expect(attempt.body.error.code).toBe('INVALID_INVITE');
+    }
+    const throttled = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/INV-BRUTE/join',
+      { body: { nickname: 'Brute', inviteKey: 'bad-10' } }
+    );
+    expect(throttled.status).toBe(429);
+    expect(throttled.body.error.code).toBe('RATE_LIMITED');
+
+    // WebSocket CSWSH Origin check
+    const { baseUrl: cswshUrl } = await startTestServer({
+      corsOrigin: 'https://trusted.example',
+    });
+    const wsBase = cswshUrl.replace('http://', 'ws://');
+
+    const rejectedStatus = await new Promise<number>((resolve, reject) => {
+      const badWs = new WebSocket(`${wsBase}/ws`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+      badWs.on('unexpected-response', (_req, res) => {
+        resolve(res.statusCode ?? 0);
+      });
+      badWs.on('open', () => {
+        badWs.close();
+        reject(new Error('Expected unauthorized WebSocket origin to be rejected'));
+      });
+      badWs.on('error', () => {
+        // unexpected-response resolves the status check
+      });
+    });
+    expect(rejectedStatus).toBe(403);
+
+    await new Promise<void>((resolve, reject) => {
+      const okWs = new WebSocket(`${wsBase}/ws`, {
+        headers: { Origin: 'https://trusted.example' },
+      });
+      okWs.on('open', () => {
+        okWs.close();
+        resolve();
+      });
+      okWs.on('error', reject);
+    });
   });
 });

@@ -15,6 +15,7 @@ import { registerPartyRoutes } from './routes/partyRoutes.js';
 import { registerRoomRoutes } from './routes/roomRoutes.js';
 import { registerSystemRoutes } from './routes/systemRoutes.js';
 import { PinRateLimiter } from './services/authService.js';
+import { isSecureRequest } from './services/cookieService.js';
 
 export interface BuiltServer {
   app: FastifyInstance;
@@ -35,6 +36,7 @@ export async function buildServer(
 
   const app = Fastify({
     logger: process.env.NODE_ENV === 'test' ? false : true,
+    trustProxy: config.isRender,
   });
 
   const corsAllowed = config.corsOrigin
@@ -42,29 +44,78 @@ export async function buildServer(
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const renderExternalOrigin = (() => {
+    const raw = process.env.RENDER_EXTERNAL_URL?.trim();
+    if (!raw) return '';
+    try {
+      return new URL(raw).origin;
+    } catch {
+      return '';
+    }
+  })();
+
+  const isAllowedOrigin = (origin: string | undefined, reqHost?: string): boolean => {
+    if (!origin) return true;
+    if (corsAllowed.includes('*') || corsAllowed.includes(origin)) {
+      return true;
+    }
+    if (renderExternalOrigin && origin === renderExternalOrigin) {
+      return true;
+    }
+    try {
+      const parsed = new URL(origin);
+      if (reqHost && parsed.host === reqHost) {
+        return true;
+      }
+      if (!config.isRender && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
+
   await app.register(cors, {
+    credentials: true,
     origin: (origin, cb) => {
-      if (!origin || corsAllowed.includes('*') || corsAllowed.includes(origin)) {
-        cb(null, true);
-        return;
-      }
-      // Allow localhost / 127.0.0.1 in non-strict setups if same host
-      try {
-        const parsed = new URL(origin);
-        if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
-          cb(null, true);
-          return;
-        }
-      } catch {
-        // ignore invalid origin URL
-      }
-      cb(null, false);
+      cb(null, isAllowedOrigin(origin));
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
 
   await app.register(websocket);
+
+  const connectSrc = config.isRender
+    ? "'self' ws: wss: https:"
+    : "'self' ws: wss: https: http:";
+  const imgSrc = config.isRender ? "'self' https: data:" : "'self' https: http: data:";
+  const cspHeader = [
+    "default-src 'self'",
+    `img-src ${imgSrc}`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    `connect-src ${connectSrc}`,
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; ');
+
+  app.addHook('onSend', async (req, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    reply.header('Content-Security-Policy', cspHeader);
+    if (isSecureRequest(req, config.isRender)) {
+      reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    if (req.url.startsWith('/api/') || req.url === '/api') {
+      reply.header('Cache-Control', 'no-store, private');
+    }
+    return payload;
+  });
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof AppError) {
@@ -93,9 +144,23 @@ export async function buildServer(
   registerRoomRoutes(app, { config, repo, wsHub, pinLimiter });
   registerPartyRoutes(app, { config, repo, wsHub });
 
-  app.get('/ws', { websocket: true }, (socket) => {
-    wsHub.handleConnection(socket);
-  });
+  app.get(
+    '/ws',
+    {
+      websocket: true,
+      preValidation: async (req, reply) => {
+        const origin = req.headers.origin;
+        if (origin && !isAllowedOrigin(origin, req.headers.host)) {
+          return reply
+            .status(403)
+            .send(createErrorEnvelope('UNAUTHORIZED', 'Origem WebSocket não autorizada.'));
+        }
+      },
+    },
+    (socket) => {
+      wsHub.handleConnection(socket);
+    }
+  );
 
   if (config.staticDir && fs.existsSync(path.join(config.staticDir, 'index.html'))) {
     await app.register(fastifyStatic, {

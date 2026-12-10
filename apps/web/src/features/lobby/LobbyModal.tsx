@@ -1,9 +1,45 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Dices, RefreshCw, Sparkles } from 'lucide-react';
+import { CheckCircle2, Dices, KeyRound, Sparkles, X } from 'lucide-react';
 import { generateRoomCode, sanitizeRoomCode } from '@doomsday/shared';
 import { ApiClientError } from '../../api/httpClient';
 import { useRoom } from '../../store/RoomContext';
 import { Modal } from '../../components/ui/Modal';
+
+function parseInviteInput(raw: string): {
+  code?: string;
+  inviteKey?: string;
+  matchedUrl: boolean;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { matchedUrl: false };
+  const hasQueryHint = /(?:^|[?&#])(sala|room|convite|invite)=/i.test(trimmed);
+  if (!hasQueryHint && !/^https?:\/\//i.test(trimmed)) {
+    return { matchedUrl: false };
+  }
+  try {
+    let params: URLSearchParams;
+    if (/^https?:\/\//i.test(trimmed)) {
+      params = new URL(trimmed).searchParams;
+    } else {
+      const qIndex = trimmed.indexOf('?');
+      const queryPart =
+        qIndex >= 0 ? trimmed.slice(qIndex + 1) : trimmed.replace(/^[#&]+/, '');
+      params = new URLSearchParams(queryPart);
+    }
+    const code = sanitizeRoomCode(params.get('sala') ?? params.get('room') ?? '');
+    const inviteKey = (params.get('convite') ?? params.get('invite') ?? '').trim();
+    if (code || inviteKey) {
+      return {
+        code: code || undefined,
+        inviteKey: inviteKey || undefined,
+        matchedUrl: true,
+      };
+    }
+  } catch {
+    // ignore incomplete URL while user is editing
+  }
+  return { matchedUrl: false };
+}
 
 export function LobbyModal() {
   const {
@@ -11,12 +47,12 @@ export function LobbyModal() {
     lobbyCancelable,
     lobbyInitialTab,
     lobbyPrefillCode,
+    lobbyPrefillInviteKey,
     closeLobbyModal,
     checkingBackend,
     backendReachable,
-    availableRooms,
-    loadingRooms,
-    refreshAvailableRooms,
+    recentRooms,
+    removeRecentRoom,
     retryBackendCheck,
     createRoom,
     joinRoom,
@@ -29,6 +65,7 @@ export function LobbyModal() {
   const [tab, setTab] = useState<'create' | 'join'>(lobbyInitialTab);
   const [nickname, setNickname] = useState('');
   const [roomCode, setRoomCode] = useState('');
+  const [inviteKeyInput, setInviteKeyInput] = useState('');
   const [hostPin, setHostPin] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,9 +77,10 @@ export function LobbyModal() {
     if (lobbyPrefillCode) {
       setRoomCode(lobbyPrefillCode);
     }
+    setInviteKeyInput(lobbyPrefillInviteKey);
     setError(null);
     setExistingConflictCode(null);
-  }, [lobbyInitialTab, lobbyOpen, lobbyPrefillCode]);
+  }, [lobbyInitialTab, lobbyOpen, lobbyPrefillCode, lobbyPrefillInviteKey]);
 
   if (!lobbyOpen) return null;
 
@@ -118,12 +156,14 @@ export function LobbyModal() {
       setError('O PIN do Host deve ter 4 a 6 dígitos numéricos (ou deixe vazio para convidado).');
       return;
     }
+    const trimmedInvite = inviteKeyInput.trim();
     setSubmitting(true);
     try {
       await joinRoom({
         code: sanitized,
         nickname: trimmedNick,
         ...(trimmedPin ? { hostPin: trimmedPin } : {}),
+        ...(trimmedInvite ? { inviteKey: trimmedInvite } : {}),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao entrar na sala.');
@@ -164,7 +204,7 @@ export function LobbyModal() {
           </h2>
         )}
         <p className="text-xs sm:text-sm text-slate-400 mt-1">
-          Crie uma sala como Host para comandar a call ou entre na sala dos seus amigos sem precisar de cadastro.
+          Crie uma sala como Host para comandar a call ou entre usando o link de convite privado.
         </p>
       </div>
 
@@ -240,10 +280,20 @@ export function LobbyModal() {
             <input
               id="lobby-room-code"
               type="text"
-              maxLength={16}
+              maxLength={tab === 'join' ? 256 : 16}
               value={roomCode}
               onChange={(e) => {
-                setRoomCode(e.target.value.toUpperCase());
+                const raw = e.target.value;
+                if (tab === 'join') {
+                  const parsed = parseInviteInput(raw);
+                  if (parsed.matchedUrl) {
+                    if (parsed.code) setRoomCode(parsed.code);
+                    if (parsed.inviteKey) setInviteKeyInput(parsed.inviteKey);
+                    setExistingConflictCode(null);
+                    return;
+                  }
+                }
+                setRoomCode(raw.toUpperCase().slice(0, 16));
                 setExistingConflictCode(null);
               }}
               placeholder="Ex: DOOM-616"
@@ -265,6 +315,45 @@ export function LobbyModal() {
             )}
           </div>
         </div>
+
+        {tab === 'join' && (
+          <div>
+            <label
+              htmlFor="lobby-invite-key"
+              className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
+              Chave de Convite <span className="text-slate-500">(opcional)</span>
+            </label>
+            <input
+              id="lobby-invite-key"
+              type="text"
+              maxLength={256}
+              value={inviteKeyInput}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const parsed = parseInviteInput(raw);
+                if (parsed.matchedUrl) {
+                  if (parsed.code) setRoomCode(parsed.code);
+                  setInviteKeyInput(parsed.inviteKey ?? '');
+                } else {
+                  setInviteKeyInput(raw.trim());
+                }
+              }}
+              placeholder="Cole o link ou chave de acesso"
+              className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white font-mono text-xs placeholder-slate-500 placeholder:font-sans placeholder:text-sm"
+            />
+            {inviteKeyInput.trim().length > 0 && (
+              <div className="inline-flex items-center gap-1.5 mt-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                Convite validado pelo link
+              </div>
+            )}
+            <p className="text-[11px] text-slate-500 mt-1">
+              Sem o link completo, apenas o Host entra usando o PIN.
+            </p>
+          </div>
+        )}
 
         <div>
           <label
@@ -328,38 +417,22 @@ export function LobbyModal() {
         </button>
       </form>
 
-      {tab === 'join' && backendReachable && (
+      {tab === 'join' && backendReachable && recentRooms.length > 0 && (
         <div className="mt-4 pt-4 border-t border-slate-800/80 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Salas criadas
+              Suas salas recentes
             </span>
-            <button
-              type="button"
-              onClick={() => void refreshAvailableRooms()}
-              disabled={loadingRooms}
-              aria-label="Atualizar lista"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-slate-400 hover:text-emerald-300 hover:bg-slate-800/60 transition cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3 h-3 ${loadingRooms ? 'animate-spin' : ''}`} />
-              Atualizar
-            </button>
+            <span className="text-[11px] text-slate-500">Salvas só neste navegador</span>
           </div>
 
-          {loadingRooms && availableRooms.length === 0 ? (
-            <p className="text-xs text-slate-500 py-2">Carregando...</p>
-          ) : availableRooms.length === 0 ? (
-            <p className="text-xs text-slate-500 py-1">
-              Nenhuma sala criada ainda — crie a primeira na aba Criar Sala.
-            </p>
-          ) : (
-            <div className="max-h-40 overflow-y-auto space-y-1.5 pr-0.5">
-              {availableRooms.map((item) => {
-                const isSelected = sanitizeRoomCode(roomCode) === item.code;
-                const hasSaved = hasSavedRoomSession(item.code);
-                return (
+          <div className="max-h-40 overflow-y-auto space-y-1.5 pr-0.5">
+            {recentRooms.map((item) => {
+              const isSelected = sanitizeRoomCode(roomCode) === item.code;
+              const hasSaved = hasSavedRoomSession(item.code);
+              return (
+                <div key={item.code} className="flex items-center gap-1.5">
                   <button
-                    key={item.code}
                     type="button"
                     disabled={submitting}
                     onClick={async () => {
@@ -376,7 +449,7 @@ export function LobbyModal() {
                       }
                       setRoomCode(item.code);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition cursor-pointer disabled:opacity-60 ${
+                    className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition cursor-pointer disabled:opacity-60 ${
                       isSelected
                         ? 'bg-emerald-500/15 border-emerald-400/60'
                         : 'bg-obsidian-950/90 hover:bg-slate-800/70 border-slate-800'
@@ -387,6 +460,11 @@ export function LobbyModal() {
                         <span className="font-display text-sm font-bold tracking-wider text-emerald-300 truncate">
                           {item.code}
                         </span>
+                        {item.isHost && (
+                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/40 text-amber-300">
+                            Host
+                          </span>
+                        )}
                         {hasSaved && (
                           <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
                             Reentrar
@@ -394,19 +472,24 @@ export function LobbyModal() {
                         )}
                       </div>
                       <div className="text-[11px] text-slate-400 truncate">
-                        {item.watchedCount}/{item.totalMovies} vistos
+                        {item.nickname}
                       </div>
                     </div>
-                    <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-300">
-                      {item.onlineCount > 0
-                        ? `${item.onlineCount} online`
-                        : `${item.participantCount} membro${item.participantCount === 1 ? '' : 's'}`}
-                    </span>
                   </button>
-                );
-              })}
-            </div>
-          )}
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => removeRecentRoom(item.code)}
+                    aria-label={`Remover ${item.code} do histórico`}
+                    title="Remover do histórico"
+                    className="shrink-0 p-2 rounded-xl bg-obsidian-950/90 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-red-300 transition cursor-pointer disabled:opacity-50"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

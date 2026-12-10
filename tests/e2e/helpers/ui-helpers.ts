@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { getKnownRoomInviteKey, rememberRoomInviteKey } from './api-client';
 import { allocateFreePort } from './server';
 
 /**
@@ -21,6 +22,7 @@ export interface JoinRoomUiOptions {
   code: string;
   nickname: string;
   viaDeepLink?: boolean;
+  inviteKey?: string;
   baseUrl?: string;
 }
 
@@ -86,7 +88,26 @@ export async function createRoomViaUi(
     .getByRole('button', { name: /criar sala|criar maratona|criar/i })
     .first();
   await expect(submitBtn).toBeVisible();
+  const createResPromise = page.waitForResponse(
+    (res) =>
+      res.url().includes('/api/rooms') &&
+      res.request().method() === 'POST' &&
+      res.status() === 201,
+    { timeout: 12_000 }
+  );
   await submitBtn.click();
+  try {
+    const createRes = await createResPromise;
+    const body = (await createRes.json()) as {
+      room?: { code?: string };
+      inviteKey?: string | null;
+    };
+    if (body?.room?.code && typeof body?.inviteKey === 'string' && body.inviteKey) {
+      rememberRoomInviteKey(body.room.code, body.inviteKey);
+    }
+  } catch {
+    // Ignore if mocked/solo fallback interrupted create response
+  }
 
   await expect(page.locator('[data-testid^="movie-card-"]').first()).toBeVisible({
     timeout: 12_000,
@@ -109,8 +130,11 @@ export async function joinRoomViaUi(
   options: JoinRoomUiOptions,
 ): Promise<void> {
   const base = options.baseUrl ? options.baseUrl.replace(/\/+$/, '') : '';
+  const inviteKey = options.inviteKey ?? getKnownRoomInviteKey(options.code);
   const url = options.viaDeepLink
-    ? `${base}/?sala=${encodeURIComponent(options.code)}`
+    ? `${base}/?sala=${encodeURIComponent(options.code)}${
+        inviteKey ? `&convite=${encodeURIComponent(inviteKey)}` : ''
+      }`
     : `${base}/`;
   await page.goto(url, { waitUntil: 'domcontentloaded' });
 

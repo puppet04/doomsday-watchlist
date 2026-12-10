@@ -20,10 +20,17 @@ import { AppError } from '../errors.js';
 import type { WsHub } from '../realtime/wsHub.js';
 import {
   PinRateLimiter,
+  SlidingWindowRateLimiter,
+  isLoopbackIp,
   signSessionToken,
   verifyHostPin,
   verifySessionToken,
 } from '../services/authService.js';
+import {
+  buildSessionCookie,
+  getSessionCookie,
+  isSecureRequest,
+} from '../services/cookieService.js';
 import { requireHost, requireMember } from './authContext.js';
 
 export function registerRoomRoutes(
@@ -36,15 +43,17 @@ export function registerRoomRoutes(
   }
 ): void {
   const { config, repo, wsHub, pinLimiter } = deps;
-
-  // 3b. GET /api/rooms
-  app.get('/api/rooms', async () => {
-    const rooms = await repo.listRooms((code) => wsHub.getOnlineCount(code));
-    return { rooms };
-  });
+  const inviteLimiter = new SlidingWindowRateLimiter(10, 60_000);
+  const existsLimiter = new SlidingWindowRateLimiter(30, 60_000);
+  const createLimiter = new SlidingWindowRateLimiter(15, 10 * 60_000);
 
   // 4. POST /api/rooms
   app.post('/api/rooms', async (req, reply) => {
+    if (!isLoopbackIp(req.ip)) {
+      createLimiter.assertAllowed(req.ip);
+      createLimiter.recordAttempt(req.ip);
+    }
+
     const parsed = CreateRoomRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', undefined, parsed.error.flatten());
@@ -53,7 +62,7 @@ export function registerRoomRoutes(
     const online = parsed.data.code
       ? wsHub.getOnlineParticipantIds(parsed.data.code)
       : new Set<string>();
-    const { room, participant } = await repo.createRoom(parsed.data, online);
+    const { room, participant, inviteKey } = await repo.createRoom(parsed.data, online);
     const token = signSessionToken(
       {
         participantId: participant.id,
@@ -63,20 +72,49 @@ export function registerRoomRoutes(
       config.tokenSecret
     );
 
-    return reply.status(201).send({ room, participant, token });
+    reply.header('Set-Cookie', buildSessionCookie(token, isSecureRequest(req, config.isRender)));
+    return reply.status(201).send({
+      room,
+      participant,
+      token,
+      ...(inviteKey ? { inviteKey } : {}),
+    });
   });
 
   // 5. GET /api/rooms/:code/exists
-  app.get<{ Params: { code: string } }>('/api/rooms/:code/exists', async (req) => {
-    const code = sanitizeRoomCode(req.params.code);
-    if (!code) {
-      return { exists: false };
+  app.get<{ Params: { code: string }; Querystring: { inviteKey?: string } }>(
+    '/api/rooms/:code/exists',
+    async (req) => {
+      if (!isLoopbackIp(req.ip)) {
+        existsLimiter.assertAllowed(req.ip);
+        existsLimiter.recordAttempt(req.ip);
+      }
+      const code = sanitizeRoomCode(req.params.code);
+      if (!code) {
+        return { exists: false };
+      }
+      const inviteKey =
+        typeof req.query?.inviteKey === 'string' ? req.query.inviteKey : undefined;
+      return repo.roomExists(code, wsHub.getOnlineCount(code), inviteKey);
     }
-    return repo.roomExists(code, wsHub.getOnlineCount(code));
+  );
+
+  // 5b. GET /api/rooms/:code/invite (Host-only)
+  app.get<{ Params: { code: string } }>('/api/rooms/:code/invite', async (req) => {
+    const ctx = await requireHost(req, req.params.code, repo, wsHub, config.tokenSecret);
+    const inviteKey = await repo.getInviteKey(ctx.roomCode);
+    return { inviteKey };
+  });
+
+  // 5c. POST /api/rooms/:code/invite/rotate (Host-only)
+  app.post<{ Params: { code: string } }>('/api/rooms/:code/invite/rotate', async (req) => {
+    const ctx = await requireHost(req, req.params.code, repo, wsHub, config.tokenSecret);
+    const inviteKey = await repo.rotateInviteKey(ctx.roomCode);
+    return { inviteKey };
   });
 
   // 6. POST /api/rooms/:code/join
-  app.post<{ Params: { code: string } }>('/api/rooms/:code/join', async (req) => {
+  app.post<{ Params: { code: string } }>('/api/rooms/:code/join', async (req, reply) => {
     const codeCheck = RoomCodeSchema.safeParse(req.params.code);
     if (!codeCheck.success) {
       throw new AppError('VALIDATION_ERROR', undefined, codeCheck.error.flatten());
@@ -87,11 +125,28 @@ export function registerRoomRoutes(
     }
 
     const code = codeCheck.data;
+    const inviteRateKey = `${req.ip}:${code}`;
+    inviteLimiter.assertAllowed(inviteRateKey);
+
+    const pinRateKey = `pin-join:${req.ip}:${code}`;
+    if (parsed.data.hostPin) {
+      pinLimiter.assertAllowed(pinRateKey);
+    }
+
     let resumeParticipantId: string | undefined;
     if (parsed.data.resumeToken) {
       const tokenPayload = verifySessionToken(parsed.data.resumeToken, config.tokenSecret);
       if (tokenPayload && tokenPayload.roomCode === code) {
         resumeParticipantId = tokenPayload.participantId;
+      }
+    }
+
+    let cookieParticipantId: string | undefined;
+    const cookieToken = getSessionCookie(req.headers.cookie);
+    if (cookieToken) {
+      const cookiePayload = verifySessionToken(cookieToken, config.tokenSecret);
+      if (cookiePayload && cookiePayload.roomCode === code) {
+        cookieParticipantId = cookiePayload.participantId;
       }
     }
 
@@ -101,9 +156,17 @@ export function registerRoomRoutes(
         nickname: parsed.data.nickname,
         avatarColor: parsed.data.avatarColor,
         resumeParticipantId,
+        cookieParticipantId,
+        inviteKey: parsed.data.inviteKey,
+        hostPin: parsed.data.hostPin,
+        onPinFailure: () => pinLimiter.recordFailure(pinRateKey),
+        onPinSuccess: () => pinLimiter.clear(pinRateKey),
+        onInvalidInvite: () => inviteLimiter.recordAttempt(inviteRateKey),
       },
       wsHub.getOnlineParticipantIds(code)
     );
+
+    inviteLimiter.clear(inviteRateKey);
 
     const token = signSessionToken(
       {
@@ -122,6 +185,7 @@ export function registerRoomRoutes(
     }
     await wsHub.broadcastPresence(code);
 
+    reply.header('Set-Cookie', buildSessionCookie(token, isSecureRequest(req, config.isRender)));
     return { room, participant, token };
   });
 

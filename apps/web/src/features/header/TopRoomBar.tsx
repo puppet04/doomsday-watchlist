@@ -21,6 +21,7 @@ export function TopRoomBar({
     isSoloMode,
     wsStatus,
     openSwitchRoomModal,
+    ensureInviteKey,
     showToast,
   } = useRoom();
   const [hostAuthOpen, setHostAuthOpen] = useState(false);
@@ -39,10 +40,16 @@ export function TopRoomBar({
 
   const handleCopyInvite = async () => {
     try {
+      const key = await ensureInviteKey();
       const url = new URL(window.location.href);
       url.searchParams.set('sala', room.code);
+      if (key) {
+        url.searchParams.set('convite', key);
+      } else {
+        url.searchParams.delete('convite');
+      }
       await navigator.clipboard.writeText(url.toString());
-      showToast(`Link da sala ${room.code} copiado!`, 'success');
+      showToast('Link de convite privado copiado!', 'success');
     } catch {
       showToast(`Compartilhe o código da sala: ${room.code}`, 'info');
     }
@@ -74,7 +81,7 @@ export function TopRoomBar({
             </span>
           )}
 
-          {!isSoloMode && (
+          {!isSoloMode && me?.isHost && (
             <button
               type="button"
               onClick={() => void handleCopyInvite()}

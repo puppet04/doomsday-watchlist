@@ -4,6 +4,7 @@ import {
   Calendar,
   Download,
   EyeOff,
+  KeyRound,
   Lock,
   Plus,
   RotateCcw,
@@ -19,6 +20,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
     health,
     isSoloMode,
     hostLeave,
+    rotateInviteKey,
     openVoting,
     revealVoting,
     resetVoting,
@@ -115,6 +117,25 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
         err instanceof Error ? err.message : 'Formato de data inválido (use ISO com fuso).',
         'error'
       );
+    }
+  };
+
+  const handleRotateInvite = async () => {
+    try {
+      const nextKey = await rotateInviteKey();
+      if (nextKey) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('sala', room.code);
+        url.searchParams.set('convite', nextKey);
+        try {
+          await navigator.clipboard.writeText(url.toString());
+          showToast('Novo link de convite gerado e copiado! O antigo foi revogado.', 'success');
+        } catch {
+          showToast('Novo link de convite gerado! Use Copiar Convite para compartilhar.', 'success');
+        }
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao gerar novo convite.', 'error');
     }
   };
 
@@ -273,6 +294,16 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
             onChange={(e) => void handleImportFile(e)}
             className="hidden"
           />
+          {!isSoloMode && (
+            <button
+              type="button"
+              onClick={() => void handleRotateInvite()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Novo Convite
+            </button>
+          )}
           {!isSoloMode && (
             <button
               type="button"

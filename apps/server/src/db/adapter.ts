@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -233,6 +234,24 @@ export async function createDbAdapter(config: Pick<ServerConfig, 'dbMode' | 'dat
 
   for (const stmt of SCHEMA_STATEMENTS) {
     await adapter.execute(stmt);
+  }
+
+  let migratedInviteColumn = false;
+  try {
+    await adapter.execute('ALTER TABLE rooms ADD COLUMN invite_key TEXT');
+    migratedInviteColumn = true;
+  } catch {
+    // Column already exists on newly created or already-migrated databases
+  }
+
+  if (migratedInviteColumn) {
+    const existingRooms = await adapter.queryAll<{ code: string }>(
+      'SELECT code FROM rooms WHERE invite_key IS NULL'
+    );
+    for (const row of existingRooms) {
+      const key = crypto.randomBytes(16).toString('base64url');
+      await adapter.execute('UPDATE rooms SET invite_key = ? WHERE code = ?', [key, row.code]);
+    }
   }
 
   return adapter;
