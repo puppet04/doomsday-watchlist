@@ -82,11 +82,13 @@ export function LiveStreamPanel() {
   const [volume, setVolume] = useState(1);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isHostFullscreen, setIsHostFullscreen] = useState(false);
   const [liveStats, setLiveStats] = useState<StreamLiveStats | null>(null);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const theaterRef = useRef<HTMLDivElement | null>(null);
+  const hostTheaterRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const el = localVideoRef.current;
@@ -95,7 +97,7 @@ export function LiveStreamPanel() {
     if (localMediaStream) {
       void el.play().catch(() => {});
     }
-  }, [localMediaStream, showHostPreview, previewExpanded]);
+  }, [localMediaStream, showHostPreview, previewExpanded, isHostFullscreen]);
 
   useEffect(() => {
     const el = remoteVideoRef.current;
@@ -128,6 +130,7 @@ export function LiveStreamPanel() {
   useEffect(() => {
     const onFullscreenChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement && theaterRef.current === document.fullscreenElement));
+      setIsHostFullscreen(Boolean(document.fullscreenElement && hostTheaterRef.current === document.fullscreenElement));
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
@@ -198,6 +201,20 @@ export function LiveStreamPanel() {
 
   const toggleFullscreen = async () => {
     const container = theaterRef.current;
+    if (!container) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await container.requestFullscreen();
+      }
+    } catch {
+      // ignore fullscreen denial
+    }
+  };
+
+  const toggleHostFullscreen = async () => {
+    const container = hostTheaterRef.current;
     if (!container) return;
     try {
       if (document.fullscreenElement) {
@@ -325,7 +342,7 @@ export function LiveStreamPanel() {
                   <strong>Evitando tela preta (Disney+ / Prime / streamings):</strong> navegadores bloqueiam captura de vídeo com proteção DRM quando a aceleração gráfica está ativa. Antes de transmitir: desative <em>&ldquo;Usar aceleração gráfica quando disponível&rdquo;</em> nas configurações do Chrome/Edge e reinicie (ou abra o filme no Firefox), e marque <strong>&ldquo;Compartilhar áudio da guia&rdquo;</strong> ao escolher a janela.
                 </p>
                 <p className="text-emerald-200/90">
-                  <strong>Dica HD:</strong> deixe o player do filme em tela cheia na guia compartilhada — isso esconde a barra &ldquo;Compartilhando esta guia&rdquo; do Chrome para você (seus amigos nunca veem ela) e envia o vídeo em resolução máxima.
+                  <strong>Dica sem bordas (Chrome):</strong> o Chrome sempre mostra a barra &ldquo;Compartilhando esta guia&rdquo; na guia do filme. Para assistir sem essa barra e sem bordas laterais, dê tela cheia no player do filme, volte para esta aba e clique em <strong>Assistir em Tela Cheia</strong> (o som continua normal da guia do filme e você ainda vê as reações dos amigos!).
                 </p>
               </div>
             </div>
@@ -420,18 +437,28 @@ export function LiveStreamPanel() {
                 {showHostPreview ? 'Ocultar Prévia' : 'Mostrar Prévia'}
               </button>
               {showHostPreview && localMediaStream && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewExpanded((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs font-semibold transition cursor-pointer"
-                >
-                  {previewExpanded ? (
-                    <Minimize2 className="w-3.5 h-3.5" />
-                  ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewExpanded((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+                  >
+                    {previewExpanded ? (
+                      <Minimize2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    )}
+                    {previewExpanded ? 'Compactar Prévia' : 'Expandir Prévia'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleHostFullscreen()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-doom-400 text-obsidian-950 text-xs font-bold transition cursor-pointer"
+                  >
                     <Maximize2 className="w-3.5 h-3.5" />
-                  )}
-                  {previewExpanded ? 'Compactar Prévia' : 'Expandir Prévia'}
-                </button>
+                    Assistir em Tela Cheia
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -461,7 +488,7 @@ export function LiveStreamPanel() {
                 <strong>&ldquo;Compartilhar áudio da guia&rdquo;</strong>.
               </p>
               <p className="text-amber-200/80">
-                Para imagem nítida sem a barra superior do Chrome, coloque o player do filme em tela cheia na outra guia (seus amigos nunca veem aquela barra).
+                <strong>Vendo barras marrons do Chrome?</strong> Dê tela cheia no player do filme na outra guia, volte para esta aba e clique em <strong>Assistir em Tela Cheia</strong> para preencher o monitor inteiro sem bordas.
               </p>
             </div>
           )}
@@ -469,24 +496,96 @@ export function LiveStreamPanel() {
           {showHostPreview && localMediaStream && (
             <div className="space-y-1.5">
               <div
-                className={`rounded-xl overflow-hidden bg-black border transition-all ${
-                  previewExpanded
-                    ? 'border-emerald-500/40 w-full'
-                    : 'border-slate-800 w-full max-w-5xl mx-auto'
-                }`}
+                ref={hostTheaterRef}
+                className={
+                  isHostFullscreen
+                    ? 'relative w-screen h-screen bg-black flex items-center justify-center overflow-hidden'
+                    : `relative rounded-xl overflow-hidden bg-black border transition-all ${
+                        previewExpanded
+                          ? 'border-emerald-500/40 w-full'
+                          : 'border-slate-800 w-full max-w-5xl mx-auto'
+                      }`
+                }
               >
                 <video
                   ref={localVideoRef}
                   muted
                   playsInline
                   autoPlay
-                  className={`w-full aspect-video object-contain bg-black ${
-                    previewExpanded ? 'max-h-[75vh]' : 'max-h-[52vh]'
-                  }`}
+                  onDoubleClick={() => void toggleHostFullscreen()}
+                  title="Clique duas vezes para Tela Cheia"
+                  className={
+                    isHostFullscreen
+                      ? 'w-full h-full object-contain bg-black'
+                      : `w-full aspect-video object-contain bg-black ${
+                          previewExpanded ? 'max-h-[75vh]' : 'max-h-[52vh]'
+                        }`
+                  }
                 />
+
+                {isHostFullscreen && !reactionsMuted && floatingReactions.length > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-16 top-8 pointer-events-none overflow-hidden"
+                  >
+                    {floatingReactions.map((item) => (
+                      <div
+                        key={item.id}
+                        style={{ left: `${item.xPercent}%` }}
+                        className="absolute bottom-0 reaction-float flex flex-col items-center"
+                      >
+                        <span className="text-4xl drop-shadow-lg">{item.emoji}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-black/75 text-[10px] text-emerald-200 font-semibold whitespace-nowrap">
+                          {item.byName}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {isHostFullscreen && (
+                  <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-500/20 border border-red-400/50 text-red-300 text-[11px] font-bold uppercase tracking-wider">
+                        <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
+                        AO VIVO
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-semibold text-emerald-300">
+                        {viewerCount}/{maxViewers} assistindo
+                      </span>
+                      {hostStatsText && (
+                        <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-mono text-emerald-300">
+                          {hostStatsText}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {REACTION_EMOJIS.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => sendReaction(emoji)}
+                          aria-label={`Reagir ${emoji}`}
+                          className="w-7 h-7 rounded-lg bg-obsidian-950/90 hover:bg-emerald-500/20 border border-slate-700 text-sm flex items-center justify-center transition active:scale-95 cursor-pointer"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => void toggleHostFullscreen()}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 text-xs font-semibold cursor-pointer"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        Sair da Tela Cheia
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
               <p className="text-[11px] text-slate-400 text-center">
-                Prévia local — seus amigos recebem o player em tela larga com Modo Cinema e Tela Cheia ({formatQualityLabel(activeQuality)}).
+                Prévia local (clique duas vezes ou em Assistir em Tela Cheia para ver sem a barra/bordas do Chrome e com os emojis da galera — o áudio segue tocando direto da guia do filme).
               </p>
             </div>
           )}
