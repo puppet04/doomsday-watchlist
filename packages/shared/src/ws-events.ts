@@ -389,14 +389,10 @@ function decodeRawFrame(raw: unknown): unknown {
   }
 }
 
-export function parseWsClientEvent(
-  raw: unknown
-): z.SafeParseReturnType<unknown, WsClientEvent> {
+export function parseWsClientEvent(raw: unknown) {
   return WsClientEventSchema.safeParse(decodeRawFrame(raw));
 }
 
-export function parseWsServerEvent(
-  raw: unknown
-): z.SafeParseReturnType<unknown, WsServerEvent> {
+export function parseWsServerEvent(raw: unknown) {
   return WsServerEventSchema.safeParse(decodeRawFrame(raw));
 }

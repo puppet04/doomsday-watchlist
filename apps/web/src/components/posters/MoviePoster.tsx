@@ -54,7 +54,7 @@ export function MoviePoster({
         <span className="font-display text-2xl sm:text-3xl font-bold leading-none text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
           #{movie.order}
         </span>
-        <span className="px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm border border-white/15 text-[10px] font-bold uppercase tracking-wider text-slate-200 max-w-[130px] truncate">
+        <span className="px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-slate-200 max-w-[130px] truncate">
           {movie.universe}
         </span>
       </div>
@@ -75,7 +75,7 @@ export function MoviePoster({
 
       {/* Watched Stamp Overlay */}
       {watchedEntry && (
-        <div className="absolute inset-0 z-20 bg-obsidian-950/70 backdrop-blur-[1.5px] flex flex-col items-center justify-center p-3 text-center">
+        <div className="absolute inset-0 z-20 bg-obsidian-950/80 flex flex-col items-center justify-center p-3 text-center">
           <div className="px-3.5 py-1 rounded-lg bg-emerald-500/20 border-2 border-doom-400 text-doom-400 font-display text-lg font-bold tracking-[0.2em] uppercase -rotate-6 shadow-xl">
             ✓ ASSISTIDO
           </div>

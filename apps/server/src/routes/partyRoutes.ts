@@ -26,6 +26,7 @@ export function registerPartyRoutes(
   }
 ): void {
   const { config, repo, wsHub } = deps;
+  const cookieSecurity = { corsOrigin: config.corsOrigin, isRender: config.isRender };
 
   // 19. POST /api/rooms/:code/voting/open
   app.post<{ Params: { code: string } }>('/api/rooms/:code/voting/open', async (req) => {
@@ -34,7 +35,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = OpenVotingRequestSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -57,7 +59,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const res = await repo.revealVoting(roomCode, participant.nickname);
     const voting = await res.buildVotingForViewer(participant.id);
@@ -76,7 +79,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = TiebreakVotingRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -110,7 +114,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const res = await repo.resetVoting(roomCode, participant.nickname);
     const voting = await res.buildVotingForViewer(participant.id);
@@ -129,7 +134,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = CastVoteRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -152,7 +158,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const res = await repo.removeVote(roomCode, participant);
     const voting = await res.buildVotingForViewer(participant.id);
@@ -167,7 +174,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = StartWatchSessionRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -196,7 +204,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = SetWatchReadyRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -223,7 +232,8 @@ export function registerPartyRoutes(
         req.params.code,
         repo,
         wsHub,
-        config.tokenSecret
+        config.tokenSecret,
+        cookieSecurity
       );
       const parsed = CountdownWatchSessionRequestSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
@@ -263,7 +273,8 @@ export function registerPartyRoutes(
         req.params.code,
         repo,
         wsHub,
-        config.tokenSecret
+        config.tokenSecret,
+        cookieSecurity
       );
       const parsed = PlaybackWatchSessionRequestSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -297,7 +308,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = FinishWatchSessionRequestSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -347,7 +359,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = UpdateSpotlightRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -370,7 +383,8 @@ export function registerPartyRoutes(
         req.params.code,
         repo,
         wsHub,
-        config.tokenSecret
+        config.tokenSecret,
+        cookieSecurity
       );
       const parsed = UpsertReviewRequestSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -411,7 +425,8 @@ export function registerPartyRoutes(
         req.params.code,
         repo,
         wsHub,
-        config.tokenSecret
+        config.tokenSecret,
+        cookieSecurity
       );
       const res = await repo.deleteReview(roomCode, participant.id, req.params.id);
       wsHub.broadcastToRoom(roomCode, {
@@ -433,7 +448,8 @@ export function registerPartyRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     return repo.getPodium(roomCode);
   });

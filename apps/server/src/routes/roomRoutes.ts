@@ -30,6 +30,7 @@ import {
   buildSessionCookie,
   getSessionCookie,
   isSecureRequest,
+  isTrustedCookieMutationOrigin,
 } from '../services/cookieService.js';
 import { requireHost, requireMember } from './authContext.js';
 
@@ -43,6 +44,7 @@ export function registerRoomRoutes(
   }
 ): void {
   const { config, repo, wsHub, pinLimiter } = deps;
+  const cookieSecurity = { corsOrigin: config.corsOrigin, isRender: config.isRender };
   const inviteLimiter = new SlidingWindowRateLimiter(10, 60_000);
   const existsLimiter = new SlidingWindowRateLimiter(30, 60_000);
   const createLimiter = new SlidingWindowRateLimiter(15, 10 * 60_000);
@@ -101,14 +103,28 @@ export function registerRoomRoutes(
 
   // 5b. GET /api/rooms/:code/invite (Host-only)
   app.get<{ Params: { code: string } }>('/api/rooms/:code/invite', async (req) => {
-    const ctx = await requireHost(req, req.params.code, repo, wsHub, config.tokenSecret);
+    const ctx = await requireHost(
+      req,
+      req.params.code,
+      repo,
+      wsHub,
+      config.tokenSecret,
+      cookieSecurity
+    );
     const inviteKey = await repo.getInviteKey(ctx.roomCode);
     return { inviteKey };
   });
 
   // 5c. POST /api/rooms/:code/invite/rotate (Host-only)
   app.post<{ Params: { code: string } }>('/api/rooms/:code/invite/rotate', async (req) => {
-    const ctx = await requireHost(req, req.params.code, repo, wsHub, config.tokenSecret);
+    const ctx = await requireHost(
+      req,
+      req.params.code,
+      repo,
+      wsHub,
+      config.tokenSecret,
+      cookieSecurity
+    );
     const inviteKey = await repo.rotateInviteKey(ctx.roomCode);
     return { inviteKey };
   });
@@ -143,7 +159,7 @@ export function registerRoomRoutes(
 
     let cookieParticipantId: string | undefined;
     const cookieToken = getSessionCookie(req.headers.cookie);
-    if (cookieToken) {
+    if (cookieToken && isTrustedCookieMutationOrigin(req, cookieSecurity)) {
       const cookiePayload = verifySessionToken(cookieToken, config.tokenSecret);
       if (cookiePayload && cookiePayload.roomCode === code) {
         cookieParticipantId = cookiePayload.participantId;
@@ -196,7 +212,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const room = await repo.getSnapshot(
       roomCode,
@@ -213,7 +230,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = UpdateMeRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -236,7 +254,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const room = await repo.getSnapshot(
       roomCode,
@@ -253,7 +272,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = ImportRoomRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -279,7 +299,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = HostAuthRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -320,7 +341,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     await repo.setParticipantHost(roomCode, participant.id, false, participant.nickname);
     wsHub.stopStreamIfHost(roomCode, participant.id);
@@ -335,7 +357,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = UpdateSettingsRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -364,7 +387,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = AddMovieRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -395,7 +419,8 @@ export function registerRoomRoutes(
         req.params.code,
         repo,
         wsHub,
-        config.tokenSecret
+        config.tokenSecret,
+        cookieSecurity
       );
       const { removedMovieId, movies, version, activity } = await repo.deleteMovie(
         roomCode,
@@ -423,7 +448,8 @@ export function registerRoomRoutes(
         req.params.code,
         repo,
         wsHub,
-        config.tokenSecret
+        config.tokenSecret,
+        cookieSecurity
       );
       const parsed = SetWatchedRequestSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -449,10 +475,11 @@ export function registerRoomRoutes(
         type: 'activity:appended',
         payload: { event: res.activity },
       });
-      // Re-broadcast voting state in case watched status excluded active votes
-      await wsHub.broadcastVotingUpdated(roomCode, res.version, (viewerId) =>
-        repo.getVotingStateForViewer(roomCode, viewerId)
-      );
+      // Re-broadcast voting state only when voting is open/revealed in case watched status excluded active votes
+      if (res.votingStatus !== 'closed') {
+        const buildVotingForViewer = await repo.createVotingStateBuilder(roomCode);
+        await wsHub.broadcastVotingUpdated(roomCode, res.version, buildVotingForViewer);
+      }
       return { watched: res.watched, version: res.version };
     }
   );
@@ -466,7 +493,8 @@ export function registerRoomRoutes(
         req.params.code,
         repo,
         wsHub,
-        config.tokenSecret
+        config.tokenSecret,
+        cookieSecurity
       );
       const parsed = SetSeenBeforeRequestSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -499,7 +527,8 @@ export function registerRoomRoutes(
       req.params.code,
       repo,
       wsHub,
-      config.tokenSecret
+      config.tokenSecret,
+      cookieSecurity
     );
     const parsed = UpdateLokiRequestSchema.safeParse(req.body);
     if (!parsed.success) {

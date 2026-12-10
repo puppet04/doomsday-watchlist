@@ -4,6 +4,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { buildServer, type BuiltServer } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import {
+  SESSION_MAX_AGE_MS,
+  signSessionToken,
+  verifySessionToken,
+} from '../src/services/authService.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -698,5 +704,118 @@ describe('@doomsday/server integration', () => {
         (e.payload.stream as { active: boolean; viewerCount: number }).active === false &&
         (e.payload.stream as { viewerCount: number }).viewerCount === 0
     );
+  });
+
+  it('enforces cookie CSRF origin checks, 415 form rejections, hardened CSP, 30d token TTL, and non-hardcoded Render secret', async () => {
+    // 1. Render fallback secret must never match hardcoded dev secret
+    const renderCfgNoTurso = loadConfig({
+      isRender: true,
+      tokenSecret: '',
+      tursoAuthToken: '',
+      databasePath: ':memory:',
+    });
+    expect(renderCfgNoTurso.tokenSecret).not.toBe('dev-doomsday-secret-change-in-production');
+    expect(renderCfgNoTurso.tokenSecret.length).toBeGreaterThanOrEqual(64);
+
+    const renderCfgWithTurso = loadConfig({
+      isRender: true,
+      tokenSecret: '',
+      tursoAuthToken: 'turso-auth-sample',
+      databasePath: ':memory:',
+    });
+    expect(renderCfgWithTurso.tokenSecret).not.toBe('dev-doomsday-secret-change-in-production');
+    expect(renderCfgWithTurso.tokenSecret).not.toBe('turso-auth-sample');
+
+    // 2. Session tokens expire after 30 days and reject future clock skew > 5 min
+    const issuedAt = 1_700_000_000_000;
+    const token = signSessionToken(
+      { participantId: 'p1', roomCode: 'CSRF1', iat: issuedAt },
+      renderCfgWithTurso.tokenSecret
+    );
+    expect(
+      verifySessionToken(token, renderCfgWithTurso.tokenSecret, issuedAt + SESSION_MAX_AGE_MS)
+    ).not.toBeNull();
+    expect(
+      verifySessionToken(token, renderCfgWithTurso.tokenSecret, issuedAt + SESSION_MAX_AGE_MS + 1)
+    ).toBeNull();
+    expect(
+      verifySessionToken(token, renderCfgWithTurso.tokenSecret, issuedAt - 6 * 60 * 1000)
+    ).toBeNull();
+
+    // 3. Render server with allowed origin + CSP + 415 + CSRF origin check on cookie-only mutations
+    const { baseUrl } = await startTestServer({
+      isRender: true,
+      corsOrigin: 'https://puppet04.github.io',
+    });
+
+    const createRes = await apiJson<{
+      room: { code: string; movies: Array<{ id: string }> };
+    }>(baseUrl, 'POST', '/api/rooms', {
+      body: { code: 'CSRF1', nickname: 'Host', hostPin: '1234' },
+    });
+    expect(createRes.status).toBe(201);
+    const csp = createRes.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+
+    const cookiePair = createRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+    expect(cookiePair).toContain('doomsday_sess=');
+    const firstMovieId = createRes.body.room.movies[0]!.id;
+
+    // Cookie-only GET without Origin still works (safe read)
+    const cookieGet = await apiJson(baseUrl, 'GET', '/api/rooms/CSRF1', {
+      cookie: cookiePair,
+    });
+    expect(cookieGet.status).toBe(200);
+
+    // Cookie-only PUT without Origin is blocked by CSRF guard
+    const csrfMissingOrigin = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'PUT',
+      `/api/rooms/CSRF1/movies/${firstMovieId}/watched`,
+      {
+        cookie: cookiePair,
+        body: { watched: true },
+      }
+    );
+    expect(csrfMissingOrigin.status).toBe(401);
+    expect(csrfMissingOrigin.body.error.code).toBe('UNAUTHORIZED');
+
+    // Cookie-only PUT with untrusted Origin is blocked
+    const csrfEvilOrigin = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'PUT',
+      `/api/rooms/CSRF1/movies/${firstMovieId}/watched`,
+      {
+        cookie: cookiePair,
+        headers: { Origin: 'https://evil.example' },
+        body: { watched: true },
+      }
+    );
+    expect(csrfEvilOrigin.status).toBe(401);
+
+    // Cookie-only PUT with trusted Origin succeeds
+    const csrfTrustedOrigin = await apiJson<{ watched: Record<string, unknown> }>(
+      baseUrl,
+      'PUT',
+      `/api/rooms/CSRF1/movies/${firstMovieId}/watched`,
+      {
+        cookie: cookiePair,
+        headers: { Origin: 'https://puppet04.github.io' },
+        body: { watched: true },
+      }
+    );
+    expect(csrfTrustedOrigin.status).toBe(200);
+    expect(csrfTrustedOrigin.body.watched[firstMovieId]).toBeDefined();
+
+    // 4. Form-urlencoded body returns clean 415 instead of 500
+    const formRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'nickname=FormProbe',
+    });
+    expect(formRes.status).toBe(415);
+    const formJson = (await formRes.json()) as { error: { code: string } };
+    expect(formJson.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
   });
 });

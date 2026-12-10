@@ -1353,6 +1353,22 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         return;
       }
       const { code, token: authToken } = requireOnlineAuth();
+      const myId = participantIdRef.current;
+      setRoom((prev) => {
+        if (!prev) return prev;
+        const nextWatched = { ...prev.watched };
+        const currentMe = myId ? prev.participants.find((p) => p.id === myId) : undefined;
+        if (watched) {
+          nextWatched[movieId] = {
+            byParticipantId: myId ?? '',
+            byName: currentMe?.nickname ?? 'Você',
+            at: Date.now(),
+          };
+        } else {
+          delete nextWatched[movieId];
+        }
+        return { ...prev, watched: nextWatched };
+      });
       try {
         const res = await http.setWatched(code, authToken, movieId, watched);
         setRoom((prev) =>
@@ -1366,13 +1382,14 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         );
         showToast(watched ? 'Marcado como assistido!' : 'Marcado como pendente.', 'success');
       } catch (err) {
+        void resyncRoom(code, authToken);
         showToast(
           err instanceof Error ? err.message : 'Erro ao atualizar status.',
           'error'
         );
       }
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
   );
 
   const toggleSeenBefore = useCallback(
@@ -1392,6 +1409,19 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         return;
       }
       const { code, token: authToken } = requireOnlineAuth();
+      const myId = participantIdRef.current;
+      if (myId) {
+        setRoom((prev) => {
+          if (!prev) return prev;
+          const current = new Set(prev.seenBefore[movieId] ?? []);
+          if (seen) current.add(myId);
+          else current.delete(myId);
+          return {
+            ...prev,
+            seenBefore: { ...prev.seenBefore, [movieId]: Array.from(current) },
+          };
+        });
+      }
       try {
         const res = await http.setSeenBefore(code, authToken, movieId, seen);
         setRoom((prev) =>
@@ -1404,10 +1434,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
             : prev
         );
       } catch (err) {
+        void resyncRoom(code, authToken);
         showToast(err instanceof Error ? err.message : 'Erro ao atualizar.', 'error');
       }
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
   );
 
   const updateLoki = useCallback(
@@ -1417,6 +1448,18 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         return;
       }
       const { code, token: authToken } = requireOnlineAuth();
+      setRoom((prev) => {
+        if (!prev) return prev;
+        const nextEpisodes = { ...prev.lokiEpisodes };
+        if (patch.episodeToggle) {
+          nextEpisodes[patch.episodeToggle.id] = patch.episodeToggle.watched;
+        }
+        return {
+          ...prev,
+          lokiMode: patch.mode ?? prev.lokiMode,
+          lokiEpisodes: nextEpisodes,
+        };
+      });
       try {
         const res = await http.patchLoki(code, authToken, patch);
         setRoom((prev) =>
@@ -1430,13 +1473,14 @@ export function RoomProvider({ children }: { children: ReactNode }) {
             : prev
         );
       } catch (err) {
+        void resyncRoom(code, authToken);
         showToast(
           err instanceof Error ? err.message : 'Erro ao atualizar Loki.',
           'error'
         );
       }
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
   );
 
   const addCustomMovie = useCallback(
@@ -1630,7 +1674,132 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         return;
       }
       const { code, token: authToken } = requireOnlineAuth();
-      const res = await http.castVote(code, authToken, movieId);
+      const myId = participantIdRef.current;
+      if (myId) {
+        setRoom((prev) => {
+          if (!prev || prev.voting.status !== 'open' || prev.watched[movieId]) {
+            return prev;
+          }
+          const myName = prev.participants.find((p) => p.id === myId)?.nickname ?? 'Você';
+          const alreadyIn = prev.voting.votedParticipantIds.includes(myId);
+          const nextIds = alreadyIn
+            ? prev.voting.votedParticipantIds
+            : [...prev.voting.votedParticipantIds, myId];
+          const nextNames = alreadyIn
+            ? prev.voting.votedParticipantNames
+            : [...prev.voting.votedParticipantNames, myName];
+
+          let nextTallies = prev.voting.tallies;
+          if (!prev.voting.blind) {
+            const stripped = (prev.voting.tallies ?? [])
+              .map((t) => {
+                const idx = t.voterIds.indexOf(myId);
+                if (idx === -1) return t;
+                const voterIds = t.voterIds.filter((_, i) => i !== idx);
+                const voterNames = t.voterNames.filter((_, i) => i !== idx);
+                return { ...t, count: voterIds.length, voterIds, voterNames };
+              })
+              .filter((t) => t.count > 0);
+            const targetIdx = stripped.findIndex((t) => t.movieId === movieId);
+            if (targetIdx >= 0) {
+              const target = stripped[targetIdx]!;
+              stripped[targetIdx] = {
+                ...target,
+                count: target.count + 1,
+                voterIds: [...target.voterIds, myId],
+                voterNames: [...target.voterNames, myName],
+              };
+            } else {
+              stripped.push({
+                movieId,
+                count: 1,
+                voterIds: [myId],
+                voterNames: [myName],
+              });
+            }
+            stripped.sort((a, b) => b.count - a.count);
+            nextTallies = stripped;
+          }
+
+          return {
+            ...prev,
+            voting: {
+              ...prev.voting,
+              totalVotes: nextIds.length,
+              votedParticipantIds: nextIds,
+              votedParticipantNames: nextNames,
+              myVotedMovieId: movieId,
+              ...(prev.voting.blind ? {} : { tallies: nextTallies }),
+            },
+          };
+        });
+      }
+      try {
+        const res = await http.castVote(code, authToken, movieId);
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                version: Math.max(prev.version, res.version),
+                voting: res.voting,
+              }
+            : prev
+        );
+      } catch (err) {
+        void resyncRoom(code, authToken);
+        showToast(err instanceof Error ? err.message : 'Erro ao registrar voto.', 'error');
+      }
+    },
+    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
+  );
+
+  const removeVote = useCallback(async () => {
+    if (isSoloMode) {
+      updateSoloRoom((prev) => recomputeSoloVoting(prev, null));
+      return;
+    }
+    const { code, token: authToken } = requireOnlineAuth();
+    const myId = participantIdRef.current;
+    if (myId) {
+      setRoom((prev) => {
+        if (!prev || prev.voting.status !== 'open') return prev;
+        const removeIdx = prev.voting.votedParticipantIds.indexOf(myId);
+        const nextIds =
+          removeIdx >= 0
+            ? prev.voting.votedParticipantIds.filter((_, i) => i !== removeIdx)
+            : prev.voting.votedParticipantIds;
+        const nextNames =
+          removeIdx >= 0
+            ? prev.voting.votedParticipantNames.filter((_, i) => i !== removeIdx)
+            : prev.voting.votedParticipantNames;
+
+        const nextTallies = prev.voting.blind
+          ? undefined
+          : (prev.voting.tallies ?? [])
+              .map((t) => {
+                const idx = t.voterIds.indexOf(myId);
+                if (idx === -1) return t;
+                const voterIds = t.voterIds.filter((_, i) => i !== idx);
+                const voterNames = t.voterNames.filter((_, i) => i !== idx);
+                return { ...t, count: voterIds.length, voterIds, voterNames };
+              })
+              .filter((t) => t.count > 0);
+
+        return {
+          ...prev,
+          voting: {
+            ...prev.voting,
+            totalVotes: nextIds.length,
+            votedParticipantIds: nextIds,
+            votedParticipantNames: nextNames,
+            myVotedMovieId: null,
+            ...(prev.voting.blind ? {} : { tallies: nextTallies }),
+          },
+        };
+      });
+    }
+    try {
+      const res = await http.removeVote(code, authToken);
       setRoom((prev) =>
         prev
           ? {
@@ -1640,27 +1809,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
             }
           : prev
       );
-    },
-    [http, isSoloMode, room, token, updateSoloRoom]
-  );
-
-  const removeVote = useCallback(async () => {
-    if (isSoloMode) {
-      updateSoloRoom((prev) => recomputeSoloVoting(prev, null));
-      return;
+    } catch (err) {
+      void resyncRoom(code, authToken);
+      showToast(err instanceof Error ? err.message : 'Erro ao remover voto.', 'error');
     }
-    const { code, token: authToken } = requireOnlineAuth();
-    const res = await http.removeVote(code, authToken);
-    setRoom((prev) =>
-      prev
-        ? {
-            ...prev,
-            version: Math.max(prev.version, res.version),
-            voting: res.voting,
-          }
-        : prev
-    );
-  }, [http, isSoloMode, room, token, updateSoloRoom]);
+  }, [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]);
 
   const startWatchSession = useCallback(
     async (movieId: string) => {
@@ -1721,18 +1874,39 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         return;
       }
       const { code, token: authToken } = requireOnlineAuth();
-      const res = await http.setWatchReady(code, authToken, ready);
-      setRoom((prev) =>
-        prev
-          ? {
-              ...prev,
-              version: Math.max(prev.version, res.version),
-              watchSession: res.watchSession,
-            }
-          : prev
-      );
+      const myId = participantIdRef.current;
+      if (myId) {
+        setRoom((prev) => {
+          if (!prev?.watchSession) return prev;
+          const set = new Set(prev.watchSession.readyParticipantIds);
+          if (ready) set.add(myId);
+          else set.delete(myId);
+          return {
+            ...prev,
+            watchSession: {
+              ...prev.watchSession,
+              readyParticipantIds: Array.from(set),
+            },
+          };
+        });
+      }
+      try {
+        const res = await http.setWatchReady(code, authToken, ready);
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                version: Math.max(prev.version, res.version),
+                watchSession: res.watchSession,
+              }
+            : prev
+        );
+      } catch (err) {
+        void resyncRoom(code, authToken);
+        showToast(err instanceof Error ? err.message : 'Erro ao atualizar prontidão.', 'error');
+      }
     },
-    [http, isSoloMode, room, token, updateSoloRoom]
+    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
   );
 
   const startWatchCountdown = useCallback(

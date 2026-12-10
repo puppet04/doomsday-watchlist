@@ -233,6 +233,8 @@ function mapWatchSessionRow(row: WatchSessionRow | undefined): WatchSession | nu
 }
 
 export class RoomRepository {
+  private readonly activityWritesSincePrune = new Map<string, number>();
+
   constructor(private readonly db: DbAdapter) {}
 
   async findRoom(executor: DbExecutor, code: string): Promise<RoomRow | undefined> {
@@ -258,11 +260,19 @@ export class RoomRepository {
     );
   }
 
-  private async bumpVersion(executor: DbExecutor, roomCode: string, now: number): Promise<number> {
+  private async bumpVersion(
+    executor: DbExecutor,
+    roomCode: string,
+    now: number,
+    knownPrevVersion?: number
+  ): Promise<number> {
     await executor.execute('UPDATE rooms SET version = version + 1, updated_at = ? WHERE code = ?', [
       now,
       roomCode,
     ]);
+    if (knownPrevVersion !== undefined) {
+      return Number(knownPrevVersion) + 1;
+    }
     const row = await executor.queryOne<{ version: number }>(
       'SELECT version FROM rooms WHERE code = ?',
       [roomCode]
@@ -285,13 +295,19 @@ export class RoomRepository {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [id, roomCode, type, actorName, summary.slice(0, 240), movieId, now]
     );
-    await executor.execute(
-      `DELETE FROM activity_events
-       WHERE room_code = ? AND id NOT IN (
-         SELECT id FROM activity_events WHERE room_code = ? ORDER BY created_at DESC, id DESC LIMIT 50
-       )`,
-      [roomCode, roomCode]
-    );
+    const writes = (this.activityWritesSincePrune.get(roomCode) ?? 0) + 1;
+    if (writes >= 15) {
+      this.activityWritesSincePrune.set(roomCode, 0);
+      await executor.execute(
+        `DELETE FROM activity_events
+         WHERE room_code = ? AND id NOT IN (
+           SELECT id FROM activity_events WHERE room_code = ? ORDER BY created_at DESC, id DESC LIMIT 50
+         )`,
+        [roomCode, roomCode]
+      );
+    } else {
+      this.activityWritesSincePrune.set(roomCode, writes);
+    }
     return {
       id,
       type,
@@ -1020,7 +1036,7 @@ export class RoomRepository {
         [nextTitle, nextLock, nextBlind, nextTargetDate, now, roomCode]
       );
 
-      const updated = (await this.findRoom(tx, roomCode))!;
+      const nextVersion = Number(room.version) + 1;
       const activity = await this.appendActivity(
         tx,
         roomCode,
@@ -1033,12 +1049,12 @@ export class RoomRepository {
 
       return {
         settings: {
-          title: updated.title,
-          lockProgress: Boolean(updated.lock_progress),
-          blindVoting: Boolean(updated.blind_voting),
-          targetDate: updated.target_date,
+          title: nextTitle,
+          lockProgress: Boolean(nextLock),
+          blindVoting: Boolean(nextBlind),
+          targetDate: nextTargetDate,
         },
-        version: Number(updated.version),
+        version: nextVersion,
         activity,
       };
     });
@@ -1170,19 +1186,22 @@ export class RoomRepository {
     lokiMode: LokiMode;
     lokiEpisodes: Record<string, boolean>;
     seenBefore: Record<string, string[]>;
+    votingStatus: VotingState['status'];
     version: number;
     activity: ActivityEvent;
   }> {
     const now = Date.now();
     return this.db.transaction(async (tx) => {
-      const room = await this.requireRoom(tx, roomCode);
+      const [room, movie] = await Promise.all([
+        this.requireRoom(tx, roomCode),
+        tx.queryOne<RoomMovieRow>(
+          'SELECT * FROM room_movies WHERE room_code = ? AND id = ?',
+          [roomCode, movieId]
+        ),
+      ]);
       if (Boolean(room.lock_progress) && !participant.isHost) {
         throw new AppError('PROGRESS_LOCKED');
       }
-      const movie = await tx.queryOne<RoomMovieRow>(
-        'SELECT * FROM room_movies WHERE room_code = ? AND id = ?',
-        [roomCode, movieId]
-      );
       if (!movie) {
         throw new AppError('MOVIE_NOT_FOUND');
       }
@@ -1204,27 +1223,30 @@ export class RoomRepository {
         ]);
       }
 
-      const version = await this.bumpVersion(tx, roomCode, now);
-      const watched = await this.loadWatchedMap(tx, roomCode);
-      const lokiEpisodes = await this.loadLokiEpisodes(tx, roomCode);
-      const seenBefore = await this.loadSeenBeforeMap(tx, roomCode);
-      const activity = await this.appendActivity(
-        tx,
-        roomCode,
-        watchedFlag ? 'movie_watched' : 'movie_unwatched',
-        participant.nickname,
-        watchedFlag
-          ? `${participant.nickname} marcou "${movie.title}" como assistido.`
-          : `${participant.nickname} desmarcou "${movie.title}".`,
-        movieId,
-        now
-      );
+      const version = await this.bumpVersion(tx, roomCode, now, Number(room.version));
+      const [watched, lokiEpisodes, seenBefore, activity] = await Promise.all([
+        this.loadWatchedMap(tx, roomCode),
+        this.loadLokiEpisodes(tx, roomCode),
+        this.loadSeenBeforeMap(tx, roomCode),
+        this.appendActivity(
+          tx,
+          roomCode,
+          watchedFlag ? 'movie_watched' : 'movie_unwatched',
+          participant.nickname,
+          watchedFlag
+            ? `${participant.nickname} marcou "${movie.title}" como assistido.`
+            : `${participant.nickname} desmarcou "${movie.title}".`,
+          movieId,
+          now
+        ),
+      ]);
 
       return {
         watched,
         lokiMode: (room.loki_mode === 'short' ? 'short' : 'full') as LokiMode,
         lokiEpisodes,
         seenBefore,
+        votingStatus: (room.voting_status ?? 'closed') as VotingState['status'],
         version,
         activity,
       };
@@ -1245,11 +1267,13 @@ export class RoomRepository {
   }> {
     const now = Date.now();
     return this.db.transaction(async (tx) => {
-      const room = await this.requireRoom(tx, roomCode);
-      const movie = await tx.queryOne<{ id: string }>(
-        'SELECT id FROM room_movies WHERE room_code = ? AND id = ?',
-        [roomCode, movieId]
-      );
+      const [room, movie] = await Promise.all([
+        this.requireRoom(tx, roomCode),
+        tx.queryOne<{ id: string }>(
+          'SELECT id FROM room_movies WHERE room_code = ? AND id = ?',
+          [roomCode, movieId]
+        ),
+      ]);
       if (!movie) {
         throw new AppError('MOVIE_NOT_FOUND');
       }
@@ -1266,10 +1290,12 @@ export class RoomRepository {
         );
       }
 
-      const version = await this.bumpVersion(tx, roomCode, now);
-      const watched = await this.loadWatchedMap(tx, roomCode);
-      const lokiEpisodes = await this.loadLokiEpisodes(tx, roomCode);
-      const seenBefore = await this.loadSeenBeforeMap(tx, roomCode);
+      const version = await this.bumpVersion(tx, roomCode, now, Number(room.version));
+      const [watched, lokiEpisodes, seenBefore] = await Promise.all([
+        this.loadWatchedMap(tx, roomCode),
+        this.loadLokiEpisodes(tx, roomCode),
+        this.loadSeenBeforeMap(tx, roomCode),
+      ]);
 
       return {
         watched,
@@ -1303,8 +1329,17 @@ export class RoomRepository {
       let nextMode: LokiMode = room.loki_mode === 'short' ? 'short' : 'full';
       if (input.mode) {
         nextMode = input.mode;
-        await tx.execute('UPDATE rooms SET loki_mode = ? WHERE code = ?', [nextMode, roomCode]);
+        await tx.execute(
+          'UPDATE rooms SET loki_mode = ?, version = version + 1, updated_at = ? WHERE code = ?',
+          [nextMode, now, roomCode]
+        );
+      } else {
+        await tx.execute('UPDATE rooms SET version = version + 1, updated_at = ? WHERE code = ?', [
+          now,
+          roomCode,
+        ]);
       }
+      const version = Number(room.version) + 1;
 
       if (input.episodeToggle) {
         await tx.execute(
@@ -1315,24 +1350,24 @@ export class RoomRepository {
         );
       }
 
-      const version = await this.bumpVersion(tx, roomCode, now);
-      const watched = await this.loadWatchedMap(tx, roomCode);
-      const lokiEpisodes = await this.loadLokiEpisodes(tx, roomCode);
-      const seenBefore = await this.loadSeenBeforeMap(tx, roomCode);
-
       const summary = input.episodeToggle
         ? `${participant.nickname} atualizou o episódio ${input.episodeToggle.id} de Loki.`
         : `${participant.nickname} alterou Loki para modo ${nextMode === 'short' ? 'Enxuto (5 eps)' : 'Completo (12 eps)'}.`;
 
-      const activity = await this.appendActivity(
-        tx,
-        roomCode,
-        'loki_updated',
-        participant.nickname,
-        summary,
-        '5',
-        now
-      );
+      const [watched, lokiEpisodes, seenBefore, activity] = await Promise.all([
+        this.loadWatchedMap(tx, roomCode),
+        this.loadLokiEpisodes(tx, roomCode),
+        this.loadSeenBeforeMap(tx, roomCode),
+        this.appendActivity(
+          tx,
+          roomCode,
+          'loki_updated',
+          participant.nickname,
+          summary,
+          '5',
+          now
+        ),
+      ]);
 
       return {
         watched,
@@ -1375,7 +1410,7 @@ export class RoomRepository {
         [blind ? 1 : 0, now, roomCode]
       );
 
-      const updated = (await this.findRoom(tx, roomCode))!;
+      const version = Number(room.version) + 1;
       const activity = await this.appendActivity(
         tx,
         roomCode,
@@ -1387,26 +1422,118 @@ export class RoomRepository {
         null,
         now
       );
-      return { version: Number(updated.version), activity };
+      return { version, activity };
     });
 
     return {
       ...result,
-      buildVotingForViewer: (viewerId) => this.getVotingStateForViewer(roomCode, viewerId),
+      buildVotingForViewer: this.createLazyVotingViewerFn(roomCode),
+    };
+  }
+
+  async createVotingStateBuilder(
+    roomCode: string
+  ): Promise<(viewerId: string | null) => Promise<VotingState>> {
+    const [room, movies, watched, voteRows, participantRows] = await Promise.all([
+      this.requireRoom(this.db, roomCode),
+      this.loadRoomMovies(this.db, roomCode),
+      this.loadWatchedMap(this.db, roomCode),
+      this.db.queryAll<VoteRow>(
+        'SELECT * FROM votes WHERE room_code = ? ORDER BY updated_at ASC',
+        [roomCode]
+      ),
+      this.db.queryAll<ParticipantRow>(
+        'SELECT * FROM participants WHERE room_code = ?',
+        [roomCode]
+      ),
+    ]);
+
+    const participantNames = new Map<string, string>();
+    for (const p of participantRows) {
+      participantNames.set(p.id, p.nickname);
+    }
+
+    const voteEntries = voteRows.map((row) => ({
+      participantId: row.participant_id,
+      movieId: row.movie_id,
+      nickname: participantNames.get(row.participant_id) ?? 'Membro',
+    }));
+
+    const stats = computeVoteStats(movies, watched, voteEntries);
+    const status = room.voting_status as VotingState['status'];
+    const blind = Boolean(room.voting_blind);
+    const movieIdSet = new Set(movies.map((m) => m.id));
+    const votesByParticipant = new Map<string, string>();
+    for (const row of voteRows) {
+      votesByParticipant.set(row.participant_id, row.movie_id);
+    }
+
+    const tallies: VoteTallyItem[] | undefined =
+      status === 'open' && blind
+        ? undefined
+        : stats.ranked.map((item) => ({
+            movieId: item.movieId,
+            count: item.count,
+            voterIds: item.voterIds,
+            voterNames: item.voters,
+          }));
+    const winnerMovieId =
+      status === 'revealed' ? room.voting_winner_movie_id ?? null : null;
+    const tiedMovieIds =
+      status === 'revealed' ? parseJsonArray(room.voting_tied_ids_json) : [];
+
+    return async (viewerParticipantId: string | null): Promise<VotingState> => {
+      const viewerRawVote = viewerParticipantId
+        ? votesByParticipant.get(viewerParticipantId) ?? null
+        : null;
+      const myVotedMovieId =
+        viewerRawVote && !watched[viewerRawVote] && movieIdSet.has(viewerRawVote)
+          ? viewerRawVote
+          : null;
+
+      if (status === 'open' && blind) {
+        return {
+          status,
+          blind: true,
+          totalVotes: stats.totalActiveVotes,
+          votedParticipantIds: stats.allVoterIds,
+          votedParticipantNames: stats.allVoters,
+          myVotedMovieId,
+          winnerMovieId: null,
+          tiedMovieIds: [],
+        };
+      }
+
+      return {
+        status,
+        blind,
+        totalVotes: stats.totalActiveVotes,
+        votedParticipantIds: stats.allVoterIds,
+        votedParticipantNames: stats.allVoters,
+        myVotedMovieId,
+        winnerMovieId,
+        tiedMovieIds,
+        tallies,
+      };
+    };
+  }
+
+  private createLazyVotingViewerFn(
+    roomCode: string
+  ): (viewerId: string | null) => Promise<VotingState> {
+    let builderPromise: Promise<(viewerId: string | null) => Promise<VotingState>> | null = null;
+    return async (viewerId: string | null): Promise<VotingState> => {
+      if (!builderPromise) {
+        builderPromise = this.createVotingStateBuilder(roomCode);
+      }
+      const build = await builderPromise;
+      return build(viewerId);
     };
   }
 
   async getVotingStateForViewer(roomCode: string, viewerId: string | null): Promise<VotingState> {
-    const room = await this.requireRoom(this.db, roomCode);
-    const movies = await this.loadRoomMovies(this.db, roomCode);
-    const watched = await this.loadWatchedMap(this.db, roomCode);
-    const participantRows = await this.db.queryAll<ParticipantRow>(
-      'SELECT * FROM participants WHERE room_code = ?',
-      [roomCode]
-    );
-    const emptyOnline = new Set<string>();
-    const participants = participantRows.map((r) => mapParticipantRow(r, emptyOnline));
-    return this.buildVotingState(this.db, room, movies, watched, participants, viewerId);
+    const build = await this.createVotingStateBuilder(roomCode);
+    return build(viewerId);
   }
 
   async castVote(
@@ -1420,21 +1547,23 @@ export class RoomRepository {
   }> {
     const now = Date.now();
     const res = await this.db.transaction(async (tx) => {
-      const room = await this.requireRoom(tx, roomCode);
+      const [room, movie, watched] = await Promise.all([
+        this.requireRoom(tx, roomCode),
+        tx.queryOne<RoomMovieRow>(
+          'SELECT * FROM room_movies WHERE room_code = ? AND id = ?',
+          [roomCode, movieId]
+        ),
+        tx.queryOne<{ movie_id: string }>(
+          'SELECT movie_id FROM watched_items WHERE room_code = ? AND movie_id = ?',
+          [roomCode, movieId]
+        ),
+      ]);
       if (room.voting_status !== 'open') {
         throw new AppError('VOTING_NOT_OPEN');
       }
-      const movie = await tx.queryOne<RoomMovieRow>(
-        'SELECT * FROM room_movies WHERE room_code = ? AND id = ?',
-        [roomCode, movieId]
-      );
       if (!movie) {
         throw new AppError('MOVIE_NOT_FOUND');
       }
-      const watched = await tx.queryOne<{ movie_id: string }>(
-        'SELECT movie_id FROM watched_items WHERE room_code = ? AND movie_id = ?',
-        [roomCode, movieId]
-      );
       if (watched) {
         throw new AppError('MOVIE_ALREADY_WATCHED');
       }
@@ -1448,7 +1577,7 @@ export class RoomRepository {
         [roomCode, participant.id, movieId, now]
       );
 
-      const version = await this.bumpVersion(tx, roomCode, now);
+      const version = await this.bumpVersion(tx, roomCode, now, Number(room.version));
       const summary = Boolean(room.voting_blind)
         ? `${participant.nickname} registrou voto secreto.`
         : `${participant.nickname} votou em "${movie.short_title}".`;
@@ -1466,7 +1595,7 @@ export class RoomRepository {
 
     return {
       ...res,
-      buildVotingForViewer: (viewerId) => this.getVotingStateForViewer(roomCode, viewerId),
+      buildVotingForViewer: this.createLazyVotingViewerFn(roomCode),
     };
   }
 
@@ -1487,13 +1616,13 @@ export class RoomRepository {
         roomCode,
         participant.id,
       ]);
-      const version = await this.bumpVersion(tx, roomCode, now);
+      const version = await this.bumpVersion(tx, roomCode, now, Number(room.version));
       return { version };
     });
 
     return {
       ...res,
-      buildVotingForViewer: (viewerId) => this.getVotingStateForViewer(roomCode, viewerId),
+      buildVotingForViewer: this.createLazyVotingViewerFn(roomCode),
     };
   }
 
@@ -1512,16 +1641,12 @@ export class RoomRepository {
         throw new AppError('INVALID_VOTING_TRANSITION');
       }
 
-      const movies = await this.loadRoomMovies(tx, roomCode);
-      const watched = await this.loadWatchedMap(tx, roomCode);
-      const voteRows = await tx.queryAll<VoteRow>(
-        'SELECT * FROM votes WHERE room_code = ?',
-        [roomCode]
-      );
-      const participantRows = await tx.queryAll<ParticipantRow>(
-        'SELECT * FROM participants WHERE room_code = ?',
-        [roomCode]
-      );
+      const [movies, watched, voteRows, participantRows] = await Promise.all([
+        this.loadRoomMovies(tx, roomCode),
+        this.loadWatchedMap(tx, roomCode),
+        tx.queryAll<VoteRow>('SELECT * FROM votes WHERE room_code = ?', [roomCode]),
+        tx.queryAll<ParticipantRow>('SELECT * FROM participants WHERE room_code = ?', [roomCode]),
+      ]);
       const names = new Map(participantRows.map((p) => [p.id, p.nickname]));
       const stats = computeVoteStats(
         movies,
@@ -1547,7 +1672,7 @@ export class RoomRepository {
         [winnerId, JSON.stringify(tiedIds), now, roomCode]
       );
 
-      const updated = (await this.findRoom(tx, roomCode))!;
+      const version = Number(room.version) + 1;
       let summary = `${actorName} encerrou a votação sem votos ativos.`;
       if (stats.isTie) {
         summary = `${actorName} revelou empate entre ${tiedIds.length} títulos!`;
@@ -1566,12 +1691,12 @@ export class RoomRepository {
         now
       );
 
-      return { version: Number(updated.version), activity };
+      return { version, activity };
     });
 
     return {
       ...res,
-      buildVotingForViewer: (viewerId) => this.getVotingStateForViewer(roomCode, viewerId),
+      buildVotingForViewer: this.createLazyVotingViewerFn(roomCode),
     };
   }
 
@@ -1599,9 +1724,10 @@ export class RoomRepository {
       }
 
       let winnerMovieId: string;
+      let winnerShortTitle: string | undefined;
       if (input.mode === 'manual') {
-        const movieExists = await tx.queryOne<{ id: string }>(
-          'SELECT id FROM room_movies WHERE room_code = ? AND id = ?',
+        const movieExists = await tx.queryOne<{ id: string; short_title: string }>(
+          'SELECT id, short_title FROM room_movies WHERE room_code = ? AND id = ?',
           [roomCode, input.movieId]
         );
         if (!movieExists) {
@@ -1611,6 +1737,7 @@ export class RoomRepository {
           throw new AppError('INVALID_VOTING_TRANSITION');
         }
         winnerMovieId = input.movieId;
+        winnerShortTitle = movieExists.short_title;
       } else {
         const idx = crypto.randomInt(0, tiedIds.length);
         winnerMovieId = tiedIds[idx]!;
@@ -1625,17 +1752,20 @@ export class RoomRepository {
         [winnerMovieId, now, roomCode]
       );
 
-      const updated = (await this.findRoom(tx, roomCode))!;
-      const winnerMovie = await tx.queryOne<{ short_title: string }>(
-        'SELECT short_title FROM room_movies WHERE room_code = ? AND id = ?',
-        [roomCode, winnerMovieId]
-      );
+      const version = Number(room.version) + 1;
+      if (!winnerShortTitle) {
+        const winnerMovie = await tx.queryOne<{ short_title: string }>(
+          'SELECT short_title FROM room_movies WHERE room_code = ? AND id = ?',
+          [roomCode, winnerMovieId]
+        );
+        winnerShortTitle = winnerMovie?.short_title;
+      }
       const activity = await this.appendActivity(
         tx,
         roomCode,
         'voting_tiebreak',
         actorName,
-        `${actorName} resolveu o desempate: ${winnerMovie?.short_title ?? winnerMovieId} venceu!`,
+        `${actorName} resolveu o desempate: ${winnerShortTitle ?? winnerMovieId} venceu!`,
         winnerMovieId,
         now
       );
@@ -1643,14 +1773,14 @@ export class RoomRepository {
       return {
         winnerMovieId,
         candidates: tiedIds,
-        version: Number(updated.version),
+        version,
         activity,
       };
     });
 
     return {
       ...res,
-      buildVotingForViewer: (viewerId) => this.getVotingStateForViewer(roomCode, viewerId),
+      buildVotingForViewer: this.createLazyVotingViewerFn(roomCode),
     };
   }
 
@@ -1664,20 +1794,22 @@ export class RoomRepository {
   }> {
     const now = Date.now();
     const res = await this.db.transaction(async (tx) => {
-      await this.requireRoom(tx, roomCode);
-      await tx.execute('DELETE FROM votes WHERE room_code = ?', [roomCode]);
-      await tx.execute(
-        `UPDATE rooms
-         SET voting_status = 'closed',
-             voting_blind = 0,
-             voting_winner_movie_id = NULL,
-             voting_tied_ids_json = '[]',
-             version = version + 1,
-             updated_at = ?
-         WHERE code = ?`,
-        [now, roomCode]
-      );
-      const updated = (await this.findRoom(tx, roomCode))!;
+      const room = await this.requireRoom(tx, roomCode);
+      await Promise.all([
+        tx.execute('DELETE FROM votes WHERE room_code = ?', [roomCode]),
+        tx.execute(
+          `UPDATE rooms
+           SET voting_status = 'closed',
+               voting_blind = 0,
+               voting_winner_movie_id = NULL,
+               voting_tied_ids_json = '[]',
+               version = version + 1,
+               updated_at = ?
+           WHERE code = ?`,
+          [now, roomCode]
+        ),
+      ]);
+      const version = Number(room.version) + 1;
       const activity = await this.appendActivity(
         tx,
         roomCode,
@@ -1687,12 +1819,12 @@ export class RoomRepository {
         null,
         now
       );
-      return { version: Number(updated.version), activity };
+      return { version, activity };
     });
 
     return {
       ...res,
-      buildVotingForViewer: (viewerId) => this.getVotingStateForViewer(roomCode, viewerId),
+      buildVotingForViewer: this.createLazyVotingViewerFn(roomCode),
     };
   }
 
@@ -1703,11 +1835,13 @@ export class RoomRepository {
   ): Promise<{ watchSession: WatchSession; version: number; activity: ActivityEvent }> {
     const now = Date.now();
     return this.db.transaction(async (tx) => {
-      await this.requireRoom(tx, roomCode);
-      const movie = await tx.queryOne<RoomMovieRow>(
-        'SELECT * FROM room_movies WHERE room_code = ? AND id = ?',
-        [roomCode, movieId]
-      );
+      const [room, movie] = await Promise.all([
+        this.requireRoom(tx, roomCode),
+        tx.queryOne<RoomMovieRow>(
+          'SELECT * FROM room_movies WHERE room_code = ? AND id = ?',
+          [roomCode, movieId]
+        ),
+      ]);
       if (!movie) {
         throw new AppError('MOVIE_NOT_FOUND');
       }
@@ -1734,23 +1868,34 @@ export class RoomRepository {
         [roomCode, movieId, participant.id, now, now, now]
       );
 
-      const version = await this.bumpVersion(tx, roomCode, now);
-      const row = await tx.queryOne<WatchSessionRow>(
-        'SELECT * FROM watch_sessions WHERE room_code = ?',
-        [roomCode]
-      );
-      const activity = await this.appendActivity(
-        tx,
-        roomCode,
-        'watch_session_started',
-        participant.nickname,
-        `${participant.nickname} iniciou a sessão "Assistindo Agora": ${movie.short_title}.`,
-        movieId,
-        now
-      );
+      const [version, activity] = await Promise.all([
+        this.bumpVersion(tx, roomCode, now, Number(room.version)),
+        this.appendActivity(
+          tx,
+          roomCode,
+          'watch_session_started',
+          participant.nickname,
+          `${participant.nickname} iniciou a sessão "Assistindo Agora": ${movie.short_title}.`,
+          movieId,
+          now
+        ),
+      ]);
 
       return {
-        watchSession: mapWatchSessionRow(row)!,
+        watchSession: {
+          movieId,
+          status: 'lobby',
+          startedByParticipantId: participant.id,
+          startedAt: now,
+          readyParticipantIds: [],
+          countdownSeconds: null,
+          countdownTargetMs: null,
+          anchorPositionSec: 0,
+          anchorServerMs: now,
+          pausedByName: null,
+          pauseReason: null,
+          updatedAt: now,
+        },
         version,
         activity,
       };
@@ -1764,11 +1909,13 @@ export class RoomRepository {
   ): Promise<{ watchSession: WatchSession; version: number }> {
     const now = Date.now();
     return this.db.transaction(async (tx) => {
-      await this.requireRoom(tx, roomCode);
-      const row = await tx.queryOne<WatchSessionRow>(
-        'SELECT * FROM watch_sessions WHERE room_code = ?',
-        [roomCode]
-      );
+      const [room, row] = await Promise.all([
+        this.requireRoom(tx, roomCode),
+        tx.queryOne<WatchSessionRow>(
+          'SELECT * FROM watch_sessions WHERE room_code = ?',
+          [roomCode]
+        ),
+      ]);
       if (!row) {
         throw new AppError('WATCH_SESSION_NOT_ACTIVE');
       }
@@ -1778,17 +1925,19 @@ export class RoomRepository {
       } else {
         readySet.delete(participantId);
       }
+      const nextReadyIds = Array.from(readySet);
       await tx.execute(
         'UPDATE watch_sessions SET ready_ids_json = ?, updated_at = ? WHERE room_code = ?',
-        [JSON.stringify(Array.from(readySet)), now, roomCode]
+        [JSON.stringify(nextReadyIds), now, roomCode]
       );
-      const version = await this.bumpVersion(tx, roomCode, now);
-      const updated = await tx.queryOne<WatchSessionRow>(
-        'SELECT * FROM watch_sessions WHERE room_code = ?',
-        [roomCode]
-      );
+      const version = await this.bumpVersion(tx, roomCode, now, Number(room.version));
+      const base = mapWatchSessionRow(row)!;
       return {
-        watchSession: mapWatchSessionRow(updated)!,
+        watchSession: {
+          ...base,
+          readyParticipantIds: nextReadyIds,
+          updatedAt: now,
+        },
         version,
       };
     });
@@ -1802,11 +1951,13 @@ export class RoomRepository {
     const now = Date.now();
     const targetMs = now + countdownSeconds * 1000;
     return this.db.transaction(async (tx) => {
-      await this.requireRoom(tx, roomCode);
-      const row = await tx.queryOne<WatchSessionRow>(
-        'SELECT * FROM watch_sessions WHERE room_code = ?',
-        [roomCode]
-      );
+      const [room, row] = await Promise.all([
+        this.requireRoom(tx, roomCode),
+        tx.queryOne<WatchSessionRow>(
+          'SELECT * FROM watch_sessions WHERE room_code = ?',
+          [roomCode]
+        ),
+      ]);
       if (!row) {
         throw new AppError('WATCH_SESSION_NOT_ACTIVE');
       }
@@ -1823,22 +1974,31 @@ export class RoomRepository {
          WHERE room_code = ?`,
         [countdownSeconds, targetMs, targetMs, now, roomCode]
       );
-      const version = await this.bumpVersion(tx, roomCode, now);
-      const updated = await tx.queryOne<WatchSessionRow>(
-        'SELECT * FROM watch_sessions WHERE room_code = ?',
-        [roomCode]
-      );
-      const activity = await this.appendActivity(
-        tx,
-        roomCode,
-        'watch_session_countdown',
-        actorName,
-        `${actorName} iniciou a contagem sincronizada (${countdownSeconds}s PLAY!).`,
-        row.movie_id,
-        now
-      );
+      const [version, activity] = await Promise.all([
+        this.bumpVersion(tx, roomCode, now, Number(room.version)),
+        this.appendActivity(
+          tx,
+          roomCode,
+          'watch_session_countdown',
+          actorName,
+          `${actorName} iniciou a contagem sincronizada (${countdownSeconds}s PLAY!).`,
+          row.movie_id,
+          now
+        ),
+      ]);
+      const base = mapWatchSessionRow(row)!;
       return {
-        watchSession: mapWatchSessionRow(updated)!,
+        watchSession: {
+          ...base,
+          status: 'counting_down',
+          countdownSeconds,
+          countdownTargetMs: targetMs,
+          anchorPositionSec: 0,
+          anchorServerMs: targetMs,
+          pausedByName: null,
+          pauseReason: null,
+          updatedAt: now,
+        },
         serverTime: now,
         version,
         activity,
@@ -1853,11 +2013,13 @@ export class RoomRepository {
   ): Promise<{ watchSession: WatchSession; serverTime: number; version: number; activity: ActivityEvent }> {
     const now = Date.now();
     return this.db.transaction(async (tx) => {
-      await this.requireRoom(tx, roomCode);
-      const row = await tx.queryOne<WatchSessionRow>(
-        'SELECT * FROM watch_sessions WHERE room_code = ?',
-        [roomCode]
-      );
+      const [room, row] = await Promise.all([
+        this.requireRoom(tx, roomCode),
+        tx.queryOne<WatchSessionRow>(
+          'SELECT * FROM watch_sessions WHERE room_code = ?',
+          [roomCode]
+        ),
+      ]);
       if (!row) {
         throw new AppError('WATCH_SESSION_NOT_ACTIVE');
       }
@@ -1907,23 +2069,32 @@ export class RoomRepository {
         [nextStatus, nextPos, now, pausedBy, pauseReason, now, roomCode]
       );
 
-      const version = await this.bumpVersion(tx, roomCode, now);
-      const updated = await tx.queryOne<WatchSessionRow>(
-        'SELECT * FROM watch_sessions WHERE room_code = ?',
-        [roomCode]
-      );
-      const activity = await this.appendActivity(
-        tx,
-        roomCode,
-        'watch_session_playback',
-        actorName,
-        summary,
-        row.movie_id,
-        now
-      );
+      const [version, activity] = await Promise.all([
+        this.bumpVersion(tx, roomCode, now, Number(room.version)),
+        this.appendActivity(
+          tx,
+          roomCode,
+          'watch_session_playback',
+          actorName,
+          summary,
+          row.movie_id,
+          now
+        ),
+      ]);
 
+      const base = mapWatchSessionRow(row)!;
       return {
-        watchSession: mapWatchSessionRow(updated)!,
+        watchSession: {
+          ...base,
+          status: nextStatus as WatchSession['status'],
+          countdownSeconds: null,
+          countdownTargetMs: null,
+          anchorPositionSec: nextPos,
+          anchorServerMs: now,
+          pausedByName: pausedBy,
+          pauseReason,
+          updatedAt: now,
+        },
         serverTime: now,
         version,
         activity,
@@ -1949,11 +2120,13 @@ export class RoomRepository {
   }> {
     const now = Date.now();
     return this.db.transaction(async (tx) => {
-      const room = await this.requireRoom(tx, roomCode);
-      const row = await tx.queryOne<WatchSessionRow>(
-        'SELECT * FROM watch_sessions WHERE room_code = ?',
-        [roomCode]
-      );
+      const [room, row] = await Promise.all([
+        this.requireRoom(tx, roomCode),
+        tx.queryOne<WatchSessionRow>(
+          'SELECT * FROM watch_sessions WHERE room_code = ?',
+          [roomCode]
+        ),
+      ]);
       if (!row) {
         throw new AppError('WATCH_SESSION_NOT_ACTIVE');
       }
@@ -1979,19 +2152,21 @@ export class RoomRepository {
         );
       }
 
-      const version = await this.bumpVersion(tx, roomCode, now);
-      const watched = await this.loadWatchedMap(tx, roomCode);
-      const lokiEpisodes = await this.loadLokiEpisodes(tx, roomCode);
-      const seenBefore = await this.loadSeenBeforeMap(tx, roomCode);
-      const activity = await this.appendActivity(
-        tx,
-        roomCode,
-        'watch_session_finished',
-        participant.nickname,
-        `${participant.nickname} finalizou a sessão de "${movieTitle}".`,
-        row.movie_id,
-        now
-      );
+      const version = await this.bumpVersion(tx, roomCode, now, Number(room.version));
+      const [watched, lokiEpisodes, seenBefore, activity] = await Promise.all([
+        this.loadWatchedMap(tx, roomCode),
+        this.loadLokiEpisodes(tx, roomCode),
+        this.loadSeenBeforeMap(tx, roomCode),
+        this.appendActivity(
+          tx,
+          roomCode,
+          'watch_session_finished',
+          participant.nickname,
+          `${participant.nickname} finalizou a sessão de "${movieTitle}".`,
+          row.movie_id,
+          now
+        ),
+      ]);
 
       return {
         movieId: row.movie_id,
@@ -2023,7 +2198,7 @@ export class RoomRepository {
   ): Promise<{ spotlight: SpotlightState; version: number }> {
     const now = Date.now();
     return this.db.transaction(async (tx) => {
-      await this.requireRoom(tx, roomCode);
+      const room = await this.requireRoom(tx, roomCode);
       let nextMovieId: string | null = input.movieId ?? null;
       if (nextMovieId) {
         const movie = await tx.queryOne<{ id: string }>(
@@ -2041,6 +2216,7 @@ export class RoomRepository {
         nextMovieId = firstMovie?.id ?? null;
       }
 
+      const nextHostId = input.active ? participantId : null;
       await tx.execute(
         `UPDATE rooms
          SET spotlight_active = ?,
@@ -2052,23 +2228,22 @@ export class RoomRepository {
          WHERE code = ?`,
         [
           input.active ? 1 : 0,
-          input.active ? nextMovieId : nextMovieId,
-          input.active ? participantId : null,
+          nextMovieId,
+          nextHostId,
           now,
           now,
           roomCode,
         ]
       );
 
-      const updated = (await this.findRoom(tx, roomCode))!;
       return {
         spotlight: {
-          active: Boolean(updated.spotlight_active),
-          movieId: updated.spotlight_movie_id ?? null,
-          hostParticipantId: updated.spotlight_host_id ?? null,
-          updatedAt: Number(updated.spotlight_updated_at),
+          active: input.active,
+          movieId: nextMovieId,
+          hostParticipantId: nextHostId,
+          updatedAt: now,
         },
-        version: Number(updated.version),
+        version: Number(room.version) + 1,
       };
     });
   }
@@ -2177,9 +2352,11 @@ export class RoomRepository {
   }
 
   async getPodium(roomCode: string): Promise<PodiumResponse> {
-    await this.requireRoom(this.db, roomCode);
-    const movies = await this.loadRoomMovies(this.db, roomCode);
-    const reviewsByMovie = await this.loadReviewsByMovie(this.db, roomCode);
+    const [, movies, reviewsByMovie] = await Promise.all([
+      this.requireRoom(this.db, roomCode),
+      this.loadRoomMovies(this.db, roomCode),
+      this.loadReviewsByMovie(this.db, roomCode),
+    ]);
 
     const rankedMovies: PodiumMovie[] = [];
     const universeAcc = new Map<

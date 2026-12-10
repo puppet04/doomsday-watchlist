@@ -16,6 +16,7 @@ data/
 *.sqlite3
 *.db
 *.db-*
+.doomsday-token-secret
 coverage/
 playwright-report/
 test-results/

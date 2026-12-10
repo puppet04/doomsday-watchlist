@@ -14,7 +14,11 @@ import { WsHub } from './realtime/wsHub.js';
 import { registerPartyRoutes } from './routes/partyRoutes.js';
 import { registerRoomRoutes } from './routes/roomRoutes.js';
 import { registerSystemRoutes } from './routes/systemRoutes.js';
-import { PinRateLimiter } from './services/authService.js';
+import {
+  isLoopbackIp,
+  PinRateLimiter,
+  SlidingWindowRateLimiter,
+} from './services/authService.js';
 import { isSecureRequest } from './services/cookieService.js';
 
 export interface BuiltServer {
@@ -33,10 +37,12 @@ export async function buildServer(
   const repo = new RoomRepository(db);
   const wsHub = new WsHub(repo, config.tokenSecret);
   const pinLimiter = new PinRateLimiter();
+  const mutationLimiter = new SlidingWindowRateLimiter(180, 60_000);
 
   const app = Fastify({
     logger: process.env.NODE_ENV === 'test' ? false : true,
     trustProxy: config.isRender,
+    bodyLimit: 512 * 1024,
   });
 
   const corsAllowed = config.corsOrigin
@@ -85,7 +91,20 @@ export async function buildServer(
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
 
-  await app.register(websocket);
+  await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+
+  app.addHook('onRequest', async (req) => {
+    if (
+      (req.method === 'POST' ||
+        req.method === 'PUT' ||
+        req.method === 'PATCH' ||
+        req.method === 'DELETE') &&
+      !isLoopbackIp(req.ip)
+    ) {
+      mutationLimiter.assertAllowed(req.ip);
+      mutationLimiter.recordAttempt(req.ip);
+    }
+  });
 
   const connectSrc = config.isRender
     ? "'self' ws: wss: https:"
@@ -93,6 +112,8 @@ export async function buildServer(
   const imgSrc = config.isRender ? "'self' https: data:" : "'self' https: http: data:";
   const cspHeader = [
     "default-src 'self'",
+    "script-src 'self'",
+    "object-src 'none'",
     `img-src ${imgSrc}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
@@ -129,10 +150,38 @@ export async function buildServer(
         .send(createErrorEnvelope('VALIDATION_ERROR', undefined, err.flatten()));
     }
     const maybeFastifyErr = err as { statusCode?: number; code?: string; message?: string };
+    if (maybeFastifyErr?.statusCode === 415) {
+      return reply.status(415).send({
+        error: {
+          code: 'UNSUPPORTED_MEDIA_TYPE',
+          message: maybeFastifyErr.message || 'Content-Type não suportado. Envie application/json.',
+        },
+      });
+    }
+    if (maybeFastifyErr?.statusCode === 413) {
+      return reply.status(413).send({
+        error: {
+          code: 'PAYLOAD_TOO_LARGE',
+          message: 'Payload excede o limite máximo permitido.',
+        },
+      });
+    }
     if (maybeFastifyErr?.statusCode === 400) {
       return reply
         .status(400)
         .send(createErrorEnvelope('VALIDATION_ERROR', maybeFastifyErr.message));
+    }
+    if (
+      typeof maybeFastifyErr?.statusCode === 'number' &&
+      maybeFastifyErr.statusCode >= 400 &&
+      maybeFastifyErr.statusCode < 500
+    ) {
+      return reply.status(maybeFastifyErr.statusCode).send({
+        error: {
+          code: maybeFastifyErr.code ?? 'VALIDATION_ERROR',
+          message: maybeFastifyErr.message || 'Requisição inválida.',
+        },
+      });
     }
     app.log.error(err);
     return reply

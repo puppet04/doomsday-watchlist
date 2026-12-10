@@ -39,7 +39,14 @@ export function signSessionToken(payload: SessionTokenPayload, secret: string): 
   return `${body}.${sig}`;
 }
 
-export function verifySessionToken(token: string, secret: string): SessionTokenPayload | null {
+export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+export function verifySessionToken(
+  token: string,
+  secret: string,
+  now: number = Date.now()
+): SessionTokenPayload | null {
   if (typeof token !== 'string' || token.trim().length === 0) {
     return null;
   }
@@ -68,7 +75,11 @@ export function verifySessionToken(token: string, secret: string): SessionTokenP
       parsed.participantId.length === 0 ||
       typeof parsed.roomCode !== 'string' ||
       parsed.roomCode.length === 0 ||
-      typeof parsed.iat !== 'number'
+      typeof parsed.iat !== 'number' ||
+      !Number.isFinite(parsed.iat) ||
+      parsed.iat <= 0 ||
+      now - parsed.iat > SESSION_MAX_AGE_MS ||
+      parsed.iat > now + MAX_CLOCK_SKEW_MS
     ) {
       return null;
     }

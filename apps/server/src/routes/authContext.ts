@@ -4,11 +4,19 @@ import type { RoomRepository } from '../db/repository.js';
 import { AppError } from '../errors.js';
 import type { WsHub } from '../realtime/wsHub.js';
 import { verifySessionToken } from '../services/authService.js';
-import { getSessionCookie } from '../services/cookieService.js';
+import {
+  getSessionCookie,
+  isTrustedCookieMutationOrigin,
+} from '../services/cookieService.js';
 
 export interface AuthContext {
   roomCode: string;
   participant: Participant;
+}
+
+export interface CookieSecurityConfig {
+  corsOrigin: string;
+  isRender: boolean;
 }
 
 export async function requireMember(
@@ -16,7 +24,8 @@ export async function requireMember(
   rawRoomCode: string,
   repo: RoomRepository,
   wsHub: WsHub,
-  tokenSecret: string
+  tokenSecret: string,
+  cookieSecurity?: CookieSecurityConfig
 ): Promise<AuthContext> {
   const roomCode = sanitizeRoomCode(rawRoomCode);
   if (!roomCode) {
@@ -49,6 +58,13 @@ export async function requireMember(
     }
     selectedParticipantId = bearerPayload.participantId;
   } else if (cookieToken) {
+    const isSafeRead =
+      req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
+    if (!isSafeRead) {
+      if (!cookieSecurity || !isTrustedCookieMutationOrigin(req, cookieSecurity)) {
+        throw new AppError('UNAUTHORIZED');
+      }
+    }
     const cookiePayload = verifySessionToken(cookieToken, tokenSecret);
     if (!cookiePayload || cookiePayload.roomCode !== roomCode) {
       throw new AppError('UNAUTHORIZED');
@@ -72,9 +88,10 @@ export async function requireHost(
   rawRoomCode: string,
   repo: RoomRepository,
   wsHub: WsHub,
-  tokenSecret: string
+  tokenSecret: string,
+  cookieSecurity?: CookieSecurityConfig
 ): Promise<AuthContext> {
-  const ctx = await requireMember(req, rawRoomCode, repo, wsHub, tokenSecret);
+  const ctx = await requireMember(req, rawRoomCode, repo, wsHub, tokenSecret, cookieSecurity);
   if (!ctx.participant.isHost) {
     throw new AppError('FORBIDDEN_HOST_ONLY');
   }
