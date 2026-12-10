@@ -9,12 +9,40 @@ import {
   RefreshCw,
   ScreenShare,
   ScreenShareOff,
+  Tv,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { REACTION_EMOJIS, STREAM_MAX_VIEWERS, type StreamQuality } from '@doomsday/shared';
 import { useRoom } from '../../store/RoomContext';
+import type { StreamLiveStats } from './webrtcStreamManager';
+
+function formatQualityLabel(q: StreamQuality): string {
+  if (q === '1080p60') return '1080p 60fps';
+  if (q === '1080p30') return '1080p 30fps';
+  return '720p 30fps';
+}
+
+function formatStatsBadge(
+  stats: StreamLiveStats | null,
+  videoEl: HTMLVideoElement | null
+): string | null {
+  const width = stats?.width || videoEl?.videoWidth || 0;
+  const height = stats?.height || videoEl?.videoHeight || 0;
+  if (width <= 0 || height <= 0) return null;
+  const parts: string[] = [`${width}×${height}`];
+  if (stats?.fps && stats.fps > 0) {
+    parts.push(`${stats.fps}fps`);
+  }
+  if (stats && stats.bitrateKbps >= 100) {
+    parts.push(`${(stats.bitrateKbps / 1000).toFixed(1)} Mbps`);
+  }
+  if (stats?.codec) {
+    parts.push(stats.codec);
+  }
+  return parts.join(' • ');
+}
 
 export function LiveStreamPanel() {
   const {
@@ -31,6 +59,8 @@ export function LiveStreamPanel() {
     remoteMediaStream,
     startScreenShare,
     switchScreenShare,
+    updateScreenShareQuality,
+    getStreamLiveStats,
     stopScreenShare,
     joinScreenShare,
     leaveScreenShare,
@@ -41,15 +71,18 @@ export function LiveStreamPanel() {
     showToast,
   } = useRoom();
 
-  const [qualityChoice, setQualityChoice] = useState<StreamQuality>('720p30');
+  const [qualityChoice, setQualityChoice] = useState<StreamQuality>('1080p30');
   const [includeAudio, setIncludeAudio] = useState(true);
   const [starting, setStarting] = useState(false);
   const [showHostPreview, setShowHostPreview] = useState(true);
+  const [previewExpanded, setPreviewExpanded] = useState(false);
+  const [cinemaMode, setCinemaMode] = useState(false);
   const [showHostHelp, setShowHostHelp] = useState(false);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [liveStats, setLiveStats] = useState<StreamLiveStats | null>(null);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -62,7 +95,7 @@ export function LiveStreamPanel() {
     if (localMediaStream) {
       void el.play().catch(() => {});
     }
-  }, [localMediaStream, showHostPreview]);
+  }, [localMediaStream, showHostPreview, previewExpanded]);
 
   useEffect(() => {
     const el = remoteVideoRef.current;
@@ -100,6 +133,28 @@ export function LiveStreamPanel() {
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, []);
 
+  useEffect(() => {
+    const shouldPoll =
+      isBroadcasting || (isWatchingStream && streamViewerStatus === 'connected');
+    if (!shouldPoll) {
+      setLiveStats(null);
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      const next = await getStreamLiveStats();
+      if (!cancelled) {
+        setLiveStats(next);
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 2_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isBroadcasting, isWatchingStream, streamViewerStatus, getStreamLiveStats]);
+
   if (!room || isSoloMode || (!streamSetupOpen && !streamState?.active && !isBroadcasting)) {
     return null;
   }
@@ -136,6 +191,11 @@ export function LiveStreamPanel() {
     }
   };
 
+  const handleQualityChange = async (q: StreamQuality) => {
+    setQualityChoice(q);
+    await updateScreenShareQuality(q);
+  };
+
   const toggleFullscreen = async () => {
     const container = theaterRef.current;
     if (!container) return;
@@ -164,6 +224,9 @@ export function LiveStreamPanel() {
   const viewerCount = streamState?.viewerCount ?? 0;
   const maxViewers = streamState?.maxViewers ?? STREAM_MAX_VIEWERS;
   const streamIsFull = viewerCount >= maxViewers;
+  const activeQuality = streamState?.quality ?? qualityChoice;
+  const hostStatsText = formatStatsBadge(liveStats, localVideoRef.current);
+  const viewerStatsText = formatStatsBadge(liveStats, remoteVideoRef.current);
 
   return (
     <section
@@ -183,7 +246,7 @@ export function LiveStreamPanel() {
                   Transmitir Tela na Sala (P2P)
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Compartilhe uma guia ou janela direto para os amigos assistirem aqui no site.
+                  Compartilhe uma guia ou janela direto para os amigos assistirem em Full HD aqui no site.
                 </p>
               </div>
             </div>
@@ -210,7 +273,7 @@ export function LiveStreamPanel() {
                   : 'bg-obsidian-950 border-slate-700 text-slate-300 hover:text-white'
               }`}
             >
-              720p • 30fps (Recomendado até 6 pessoas)
+              720p • 30fps (Economia • 4–6 pessoas)
             </button>
             <button
               type="button"
@@ -221,7 +284,18 @@ export function LiveStreamPanel() {
                   : 'bg-obsidian-950 border-slate-700 text-slate-300 hover:text-white'
               }`}
             >
-              1080p • 30fps (Ideal para 1–3 pessoas)
+              1080p • 30fps (Full HD • Recomendado)
+            </button>
+            <button
+              type="button"
+              onClick={() => setQualityChoice('1080p60')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                qualityChoice === '1080p60'
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                  : 'bg-obsidian-950 border-slate-700 text-slate-300 hover:text-white'
+              }`}
+            >
+              1080p • 60fps (Ultra Fluido • 1–3 pessoas)
             </button>
           </div>
 
@@ -235,7 +309,7 @@ export function LiveStreamPanel() {
             <span>
               <strong>Capturar áudio da guia</strong>{' '}
               <span className="text-slate-400">
-                (Recomendado ao compartilhar uma Guia do navegador. Se escolher Janela/Tela inteira estando em call e der erro de áudio, o site transmite o vídeo automaticamente sem som.)
+                (Recomendado ao compartilhar uma Guia do navegador em estéreo 128 kbps. Se escolher Janela/Tela inteira estando em call e der erro de áudio, o site transmite o vídeo automaticamente sem som.)
               </span>
             </span>
           </label>
@@ -248,7 +322,10 @@ export function LiveStreamPanel() {
                   <strong>Modo gratuito P2P (máx. {STREAM_MAX_VIEWERS} espectadores):</strong> o vídeo vai direto do navegador do Host para cada amigo — sem passar por servidor de mídia. Acima de ~6 pessoas (ou em redes 4G/CGNAT muito restritas), a imagem pode travar ou não conectar.
                 </p>
                 <p>
-                  <strong>Evitando tela preta (Disney+ / streamings):</strong> navegadores bloqueiam captura de vídeo com proteção DRM quando a aceleração gráfica está ativa. Antes de transmitir: desative <em>&ldquo;Usar aceleração gráfica quando disponível&rdquo;</em> nas configurações do Chrome/Edge e reinicie (ou abra o filme no Firefox), e marque <strong>&ldquo;Compartilhar áudio da guia&rdquo;</strong> ao escolher a janela.
+                  <strong>Evitando tela preta (Disney+ / Prime / streamings):</strong> navegadores bloqueiam captura de vídeo com proteção DRM quando a aceleração gráfica está ativa. Antes de transmitir: desative <em>&ldquo;Usar aceleração gráfica quando disponível&rdquo;</em> nas configurações do Chrome/Edge e reinicie (ou abra o filme no Firefox), e marque <strong>&ldquo;Compartilhar áudio da guia&rdquo;</strong> ao escolher a janela.
+                </p>
+                <p className="text-emerald-200/90">
+                  <strong>Dica HD:</strong> deixe o player do filme em tela cheia na guia compartilhada — isso esconde a barra &ldquo;Compartilhando esta guia&rdquo; do Chrome para você (seus amigos nunca veem ela) e envia o vídeo em resolução máxima.
                 </p>
               </div>
             </div>
@@ -284,9 +361,31 @@ export function LiveStreamPanel() {
                 <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
                 AO VIVO
               </span>
-              <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[11px] font-semibold text-slate-300">
-                {streamState?.quality === '1080p30' ? '1080p 30fps' : '720p 30fps'}
-              </span>
+              <div
+                role="group"
+                aria-label="Qualidade ao vivo"
+                className="inline-flex items-center gap-1 p-0.5 rounded-full bg-obsidian-950 border border-slate-700"
+              >
+                {(['720p30', '1080p30', '1080p60'] as const).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => void handleQualityChange(q)}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                      activeQuality === q
+                        ? 'bg-emerald-500 text-obsidian-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {q === '1080p60' ? '1080p 60' : q === '1080p30' ? '1080p 30' : '720p 30'}
+                  </button>
+                ))}
+              </div>
+              {hostStatsText && (
+                <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-emerald-500/35 text-[11px] font-mono text-emerald-300">
+                  {hostStatsText}
+                </span>
+              )}
               <span
                 className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
                   streamState?.hasAudio
@@ -320,6 +419,20 @@ export function LiveStreamPanel() {
               >
                 {showHostPreview ? 'Ocultar Prévia' : 'Mostrar Prévia'}
               </button>
+              {showHostPreview && localMediaStream && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+                >
+                  {previewExpanded ? (
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  )}
+                  {previewExpanded ? 'Compactar Prévia' : 'Expandir Prévia'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowHostHelp((v) => !v)}
@@ -348,20 +461,33 @@ export function LiveStreamPanel() {
                 <strong>&ldquo;Compartilhar áudio da guia&rdquo;</strong>.
               </p>
               <p className="text-amber-200/80">
-                Modo P2P gratuito suporta até {maxViewers} espectadores simultâneos direto do seu upload.
+                Para imagem nítida sem a barra superior do Chrome, coloque o player do filme em tela cheia na outra guia (seus amigos nunca veem aquela barra).
               </p>
             </div>
           )}
 
           {showHostPreview && localMediaStream && (
-            <div className="rounded-xl overflow-hidden bg-black border border-slate-800 max-w-2xl">
-              <video
-                ref={localVideoRef}
-                muted
-                playsInline
-                autoPlay
-                className="w-full aspect-video max-h-64 object-contain bg-black"
-              />
+            <div className="space-y-1.5">
+              <div
+                className={`rounded-xl overflow-hidden bg-black border transition-all ${
+                  previewExpanded
+                    ? 'border-emerald-500/40 w-full'
+                    : 'border-slate-800 w-full max-w-5xl mx-auto'
+                }`}
+              >
+                <video
+                  ref={localVideoRef}
+                  muted
+                  playsInline
+                  autoPlay
+                  className={`w-full aspect-video object-contain bg-black ${
+                    previewExpanded ? 'max-h-[75vh]' : 'max-h-[52vh]'
+                  }`}
+                />
+              </div>
+              <p className="text-[11px] text-slate-400 text-center">
+                Prévia local — seus amigos recebem o player em tela larga com Modo Cinema e Tela Cheia ({formatQualityLabel(activeQuality)}).
+              </p>
             </div>
           )}
         </div>
@@ -379,7 +505,7 @@ export function LiveStreamPanel() {
                     Ao Vivo
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[10px] font-semibold text-slate-300">
-                    {streamState.quality === '1080p30' ? '1080p 30fps' : '720p 30fps'}
+                    {formatQualityLabel(streamState.quality)}
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[10px] font-semibold text-emerald-300">
                     {viewerCount}/{maxViewers} assistindo
@@ -412,13 +538,25 @@ export function LiveStreamPanel() {
             <div className="space-y-3">
               <div
                 ref={theaterRef}
-                className="relative rounded-2xl overflow-hidden bg-black border border-emerald-500/40"
+                className={
+                  isFullscreen
+                    ? 'relative w-screen h-screen bg-black flex items-center justify-center overflow-hidden'
+                    : 'relative rounded-2xl overflow-hidden bg-black border border-emerald-500/40'
+                }
               >
                 <video
                   ref={remoteVideoRef}
                   playsInline
                   autoPlay
-                  className="w-full aspect-video max-h-[75vh] object-contain bg-black"
+                  onDoubleClick={() => void toggleFullscreen()}
+                  title="Clique duas vezes para Tela Cheia"
+                  className={
+                    isFullscreen
+                      ? 'w-full h-full object-contain bg-black'
+                      : cinemaMode
+                        ? 'w-full aspect-video max-h-[88vh] object-contain bg-black'
+                        : 'w-full aspect-video max-h-[78vh] object-contain bg-black'
+                  }
                 />
 
                 {isFullscreen && !reactionsMuted && floatingReactions.length > 0 && (
@@ -438,6 +576,66 @@ export function LiveStreamPanel() {
                         </span>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {isFullscreen && streamViewerStatus === 'connected' && (
+                  <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMuted((m) => !m)}
+                        aria-label={muted ? 'Ativar áudio' : 'Silenciar áudio'}
+                        className="p-2 rounded-lg bg-obsidian-950/90 border border-slate-700 text-slate-200 hover:text-white cursor-pointer"
+                      >
+                        {muted || volume === 0 ? (
+                          <VolumeX className="w-4 h-4" />
+                        ) : (
+                          <Volume2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={muted ? 0 : volume}
+                        onChange={(e) => {
+                          const next = Number(e.target.value);
+                          setVolume(next);
+                          if (next > 0 && muted) setMuted(false);
+                        }}
+                        aria-label="Volume em tela cheia"
+                        className="w-24 accent-emerald-500 cursor-pointer"
+                      />
+                      {viewerStatsText && (
+                        <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-mono text-emerald-300">
+                          {viewerStatsText}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {REACTION_EMOJIS.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => sendReaction(emoji)}
+                          aria-label={`Reagir ${emoji}`}
+                          className="w-7 h-7 rounded-lg bg-obsidian-950/90 hover:bg-emerald-500/20 border border-slate-700 text-sm flex items-center justify-center transition active:scale-95 cursor-pointer"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => void toggleFullscreen()}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 text-xs font-semibold cursor-pointer"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        Sair da Tela Cheia
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -499,6 +697,9 @@ export function LiveStreamPanel() {
                     <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
                     AO VIVO
                   </span>
+                  <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[11px] font-mono text-emerald-300">
+                    {viewerStatsText ?? formatQualityLabel(streamState.quality)}
+                  </span>
                   <span className="text-xs text-slate-300 font-semibold">
                     {viewerCount}/{maxViewers}
                   </span>
@@ -554,10 +755,25 @@ export function LiveStreamPanel() {
                     </button>
                   )}
 
+                  {!isFullscreen && (
+                    <button
+                      type="button"
+                      onClick={() => setCinemaMode((v) => !v)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        cinemaMode
+                          ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300'
+                          : 'bg-obsidian-950 hover:bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      <Tv className="w-3.5 h-3.5" />
+                      Modo Cinema
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => void toggleFullscreen()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-xs font-semibold cursor-pointer"
                   >
                     {isFullscreen ? (
                       <Minimize2 className="w-3.5 h-3.5" />
@@ -577,7 +793,7 @@ export function LiveStreamPanel() {
               </div>
 
               <p className="text-[11px] text-slate-500">
-                Transmissão P2P direta do navegador do Host (limite recomendado: até {maxViewers} pessoas). Se a imagem ficar preta, o Host deve desativar a aceleração gráfica do navegador.
+                Transmissão P2P direta em Full HD do navegador do Host (dica: clique duas vezes no vídeo para alternar Tela Cheia).
               </p>
             </div>
           )}

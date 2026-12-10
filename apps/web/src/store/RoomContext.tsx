@@ -49,6 +49,7 @@ import {
 import { RoomWsClient, type WsConnectionStatus } from '../api/wsClient';
 import {
   WebRtcScreenStreamManager,
+  type StreamLiveStats,
   type StreamViewerConnectionState,
 } from '../features/watch-party/webrtcStreamManager';
 
@@ -371,6 +372,8 @@ interface RoomContextValue {
   remoteMediaStream: MediaStream | null;
   startScreenShare: (quality: StreamQuality, captureAudio?: boolean) => Promise<void>;
   switchScreenShare: (quality: StreamQuality, captureAudio?: boolean) => Promise<void>;
+  updateScreenShareQuality: (quality: StreamQuality) => Promise<void>;
+  getStreamLiveStats: () => Promise<StreamLiveStats | null>;
   stopScreenShare: () => void;
   joinScreenShare: () => void;
   leaveScreenShare: () => void;
@@ -2284,6 +2287,30 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     [isSoloMode]
   );
 
+  const updateScreenShareQuality = useCallback(
+    async (quality: StreamQuality) => {
+      if (isSoloMode || !roomRef.current) return;
+      const mgr = streamManagerRef.current;
+      if (!mgr) return;
+      await mgr.updateQuality(quality);
+      setStreamState((prev) => (prev ? { ...prev, quality } : prev));
+      const label =
+        quality === '1080p60'
+          ? '1080p 60fps'
+          : quality === '1080p30'
+            ? '1080p 30fps'
+            : '720p 30fps';
+      showToast(`Qualidade ajustada para ${label}.`, 'success');
+    },
+    [isSoloMode, showToast]
+  );
+
+  const getStreamLiveStats = useCallback(async (): Promise<StreamLiveStats | null> => {
+    const mgr = streamManagerRef.current;
+    if (!mgr) return null;
+    return mgr.getLiveStats();
+  }, []);
+
   const stopScreenShare = useCallback(() => {
     streamManagerRef.current?.stopHosting(true);
     setStreamSetupOpen(false);
@@ -2387,6 +2414,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     remoteMediaStream,
     startScreenShare,
     switchScreenShare,
+    updateScreenShareQuality,
+    getStreamLiveStats,
     stopScreenShare,
     joinScreenShare,
     leaveScreenShare,

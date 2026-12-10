@@ -738,6 +738,12 @@ describe('WebSocket event schemas & protocol constants', () => {
       expect(parseWsClientEvent(evt).success).toBe(true);
       expect(parseWsClientEvent(JSON.stringify(evt)).success).toBe(true);
     }
+    expect(
+      parseWsClientEvent({
+        type: 'stream:start',
+        payload: { quality: '1080p60', hasAudio: true },
+      }).success
+    ).toBe(true);
 
     // Reject non-whitelisted emoji, invalid quality, oversized SDP, & malformed JSON
     expect(

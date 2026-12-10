@@ -302,4 +302,194 @@ describe('@doomsday/web components & solo engine', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('tunes WebRTC SDP & post-answer encoder parameters for Full HD 1080p30/60, stereo Opus, surfaceSwitching exclude, and live quality switching', async () => {
+    const { tuneSdpForQuality, WebRtcScreenStreamManager } = await import(
+      '../src/features/watch-party/webrtcStreamManager'
+    );
+
+    const sampleSdp = [
+      'v=0',
+      'o=- 1 2 IN IP4 127.0.0.1',
+      's=-',
+      't=0 0',
+      'm=video 9 UDP/TLS/RTP/SAVPF 96 98',
+      'c=IN IP4 0.0.0.0',
+      'b=AS:1500',
+      'a=rtpmap:96 H264/90000',
+      'a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-max-bitrate=1200',
+      'a=rtpmap:98 VP9/90000',
+      'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+      'c=IN IP4 0.0.0.0',
+      'a=rtpmap:111 opus/48000/2',
+      'a=fmtp:111 minptime=10;useinbandfec=1',
+    ].join('\r\n');
+
+    const tuned1080p30 = tuneSdpForQuality(sampleSdp, '1080p30', 1);
+    expect(tuned1080p30).toContain('b=AS:6500');
+    expect(tuned1080p30).toContain('x-google-max-bitrate=6500');
+    expect(tuned1080p30).toContain('x-google-start-bitrate=3500');
+    expect(tuned1080p30).toContain('x-google-min-bitrate=2000');
+    expect(tuned1080p30).not.toContain('x-google-max-bitrate=1200');
+    expect(tuned1080p30).toContain('a=fmtp:98 x-google-start-bitrate=3500');
+    expect(tuned1080p30).toContain(
+      'a=fmtp:111 minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000;usedtx=0'
+    );
+
+    const tuned1080p60 = tuneSdpForQuality(sampleSdp, '1080p60', 1);
+    expect(tuned1080p60).toContain('b=AS:9000');
+    expect(tuned1080p60).toContain('x-google-max-bitrate=9000');
+
+    const tunedScaled = tuneSdpForQuality(sampleSdp, '1080p60', 6);
+    expect(tunedScaled).toContain('b=AS:4950');
+
+    const applyConstraintsMock = vi.fn().mockResolvedValue(undefined);
+    const fakeVideoTrack = {
+      id: 'v-hd',
+      kind: 'video',
+      contentHint: '',
+      applyConstraints: applyConstraintsMock,
+      addEventListener: vi.fn(),
+      stop: vi.fn(),
+    };
+    const fakeAudioTrack = {
+      id: 'a-hd',
+      kind: 'audio',
+      stop: vi.fn(),
+    };
+    const getDisplayMediaMock = vi.fn().mockResolvedValue({
+      getTracks: () => [fakeVideoTrack, fakeAudioTrack],
+      getVideoTracks: () => [fakeVideoTrack],
+      getAudioTracks: () => [fakeAudioTrack],
+    });
+
+    const setParametersCalls: Array<Record<string, unknown>> = [];
+    class FakeHostPeerConnection {
+      ontrack: ((evt: unknown) => void) | null = null;
+      onicecandidate: ((evt: { candidate: null }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      localDescription: { type: string; sdp: string } | null = null;
+      remoteDescription: unknown = null;
+      connectionState = 'new';
+      private senders: Array<{
+        track: { kind: string };
+        getParameters: () => { encodings: Array<Record<string, unknown>> };
+        setParameters: (p: Record<string, unknown>) => Promise<void>;
+      }> = [];
+
+      addTrack(track: { kind: string }) {
+        const sender = {
+          track,
+          getParameters: () => ({ encodings: [{}] }),
+          setParameters: async (p: Record<string, unknown>) => {
+            setParametersCalls.push(p);
+          },
+        };
+        this.senders.push(sender);
+        return sender;
+      }
+      getSenders() {
+        return this.senders;
+      }
+      getTransceivers() {
+        return [];
+      }
+      async createOffer() {
+        return { type: 'offer', sdp: sampleSdp };
+      }
+      async setLocalDescription(desc: { type: string; sdp: string }) {
+        this.localDescription = desc;
+      }
+      async setRemoteDescription(desc: unknown) {
+        this.remoteDescription = desc;
+      }
+      async addIceCandidate() {}
+      close() {}
+    }
+
+    vi.stubGlobal('RTCPeerConnection', FakeHostPeerConnection);
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      mediaDevices: { getDisplayMedia: getDisplayMediaMock },
+    });
+
+    try {
+      const sentWs: unknown[] = [];
+      const mgr = new WebRtcScreenStreamManager({
+        sendWs: (evt) => sentWs.push(evt),
+        onLocalStreamChange: vi.fn(),
+        onRemoteStreamChange: vi.fn(),
+        onViewerStateChange: vi.fn(),
+        onHostStreamEndedUnexpectedly: vi.fn(),
+        onError: vi.fn(),
+      });
+
+      await mgr.startHosting('1080p30', true);
+      expect(getDisplayMediaMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          surfaceSwitching: 'exclude',
+          systemAudio: 'exclude',
+        })
+      );
+
+      await mgr.handleViewerJoined('stream-hd', 'viewer-1');
+      expect(sentWs).toContainEqual(
+        expect.objectContaining({
+          type: 'stream:signal',
+          payload: expect.objectContaining({
+            targetParticipantId: 'viewer-1',
+            streamId: 'stream-hd',
+            signal: expect.objectContaining({
+              kind: 'offer',
+              sdp: expect.stringContaining('b=AS:6500'),
+            }),
+          }),
+        })
+      );
+
+      setParametersCalls.length = 0;
+      await mgr.handleSignal('viewer-1', 'stream-hd', {
+        kind: 'answer',
+        sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96',
+      });
+      expect(setParametersCalls).toContainEqual(
+        expect.objectContaining({
+          degradationPreference: 'maintain-resolution',
+          encodings: [
+            expect.objectContaining({
+              maxBitrate: 6_500_000,
+              maxFramerate: 30,
+              scaleResolutionDownBy: 1,
+            }),
+          ],
+        })
+      );
+
+      setParametersCalls.length = 0;
+      await mgr.updateQuality('1080p60');
+      expect(applyConstraintsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          width: { ideal: 1920, max: 1920 },
+          height: { ideal: 1080, max: 1080 },
+          frameRate: { ideal: 60, max: 60 },
+        })
+      );
+      expect(setParametersCalls).toContainEqual(
+        expect.objectContaining({
+          degradationPreference: 'maintain-resolution',
+          encodings: [
+            expect.objectContaining({
+              maxBitrate: 9_000_000,
+              maxFramerate: 60,
+              scaleResolutionDownBy: 1,
+            }),
+          ],
+        })
+      );
+
+      mgr.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

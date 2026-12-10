@@ -43,7 +43,7 @@ export const HOST_PIN_RATE_LIMIT = {
 } as const;
 
 export const STREAM_MAX_VIEWERS = 6;
-export const STREAM_QUALITIES = ['720p30', '1080p30'] as const;
+export const STREAM_QUALITIES = ['720p30', '1080p30', '1080p60'] as const;
 export const StreamQualitySchema = z.enum(STREAM_QUALITIES);
 export type StreamQuality = z.infer<typeof StreamQualitySchema>;
 

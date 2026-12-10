@@ -93,7 +93,7 @@ doomsday-watchlist/
 | **Banco de Dados** | Turso (`@libsql/client`), SQLite WAL (`better-sqlite3`) | Persistência gratuita em nuvem no Render (sem resetar dados) e banco local rápido para desenvolvimento. |
 | **Mídia & APIs Externas** | TMDB Image CDN (`image.tmdb.org`), API REST do TMDB (busca opcional de títulos extras) | Pôsteres oficiais em alta resolução com fallback SVG automático e busca opcional de filmes extras. |
 | **Infraestrutura & Deploy** | GitHub Pages, GitHub Actions, Render (Docker Blueprint), Cloudflare Tunnel (`cloudflared`) | Hospedagem 100% gratuita para frontend + backend + banco em nuvem, sem custos fixos. |
-| **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **46 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS, CSRF e fallback offline. |
+| **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **47 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS, CSRF e fallback offline. |
 | **Workflow & Ferramentas** | Google Antigravity, Google Gemini, Git | Apoio na prototipagem inicial, aceleração do desenvolvimento, revisão técnica e validação de cenários de teste. |
 
 ---

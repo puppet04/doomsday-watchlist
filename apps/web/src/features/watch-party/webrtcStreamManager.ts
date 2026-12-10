@@ -6,6 +6,14 @@ import type {
 
 export type StreamViewerConnectionState = 'idle' | 'connecting' | 'connected' | 'failed';
 
+export interface StreamLiveStats {
+  width: number;
+  height: number;
+  fps: number;
+  bitrateKbps: number;
+  codec: string | null;
+}
+
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
@@ -13,13 +21,228 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
-const QUALITY_PRESETS: Record<
-  StreamQuality,
-  { width: number; height: number; frameRate: number; maxBitrate: number }
-> = {
-  '720p30': { width: 1280, height: 720, frameRate: 30, maxBitrate: 1_800_000 },
-  '1080p30': { width: 1920, height: 1080, frameRate: 30, maxBitrate: 3_200_000 },
+interface QualityPreset {
+  width: number;
+  height: number;
+  frameRate: number;
+  maxBitrate: number;
+  startBitrateKbps: number;
+  minBitrateKbps: number;
+  maxBitrateKbps: number;
+}
+
+const QUALITY_PRESETS: Record<StreamQuality, QualityPreset> = {
+  '720p30': {
+    width: 1280,
+    height: 720,
+    frameRate: 30,
+    maxBitrate: 3_500_000,
+    startBitrateKbps: 2_000,
+    minBitrateKbps: 1_200,
+    maxBitrateKbps: 3_500,
+  },
+  '1080p30': {
+    width: 1920,
+    height: 1080,
+    frameRate: 30,
+    maxBitrate: 6_500_000,
+    startBitrateKbps: 3_500,
+    minBitrateKbps: 2_000,
+    maxBitrateKbps: 6_500,
+  },
+  '1080p60': {
+    width: 1920,
+    height: 1080,
+    frameRate: 60,
+    maxBitrate: 9_000_000,
+    startBitrateKbps: 4_500,
+    minBitrateKbps: 2_500,
+    maxBitrateKbps: 9_000,
+  },
 };
+
+export function computeEffectiveBitrateBps(preset: QualityPreset, viewerCount: number): number {
+  if (viewerCount <= 2) return preset.maxBitrate;
+  if (viewerCount === 3) return Math.max(2_500_000, Math.round(preset.maxBitrate * 0.85));
+  if (viewerCount === 4) return Math.max(2_200_000, Math.round(preset.maxBitrate * 0.7));
+  return Math.max(2_000_000, Math.round(preset.maxBitrate * 0.55));
+}
+
+function mergeFmtpLine(
+  existingLine: string,
+  stripPrefixes: string[],
+  appendParams: string[]
+): string {
+  const spaceIdx = existingLine.indexOf(' ');
+  const prefix = spaceIdx === -1 ? existingLine : existingLine.slice(0, spaceIdx);
+  const rawParams = spaceIdx === -1 ? '' : existingLine.slice(spaceIdx + 1).trim();
+  const kept = rawParams
+    .split(';')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .filter((param) => !stripPrefixes.some((p) => param.startsWith(p)));
+  return `${prefix} ${[...kept, ...appendParams].join(';')}`;
+}
+
+export function tuneSdpForQuality(
+  sdp: string,
+  quality: StreamQuality,
+  viewerCount = 1
+): string {
+  if (!sdp || !sdp.includes('m=')) return sdp;
+  const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+  const preset = QUALITY_PRESETS[quality] ?? QUALITY_PRESETS['1080p30'];
+  const maxBps = computeEffectiveBitrateBps(preset, Math.max(1, viewerCount));
+  const maxKbps = Math.max(500, Math.round(maxBps / 1000));
+  const startKbps = Math.min(preset.startBitrateKbps, maxKbps);
+  const minKbps = Math.min(preset.minBitrateKbps, startKbps);
+
+  const rawLines = sdp.split(/\r?\n/);
+  const blocks: string[][] = [[]];
+  for (const line of rawLines) {
+    if (line.startsWith('m=')) {
+      blocks.push([line]);
+    } else {
+      blocks[blocks.length - 1]!.push(line);
+    }
+  }
+
+  const videoBitrateParams = [
+    `x-google-start-bitrate=${startKbps}`,
+    `x-google-min-bitrate=${minKbps}`,
+    `x-google-max-bitrate=${maxKbps}`,
+  ];
+  const videoStripPrefixes = [
+    'x-google-start-bitrate=',
+    'x-google-min-bitrate=',
+    'x-google-max-bitrate=',
+  ];
+  const audioStereoParams = [
+    'stereo=1',
+    'sprop-stereo=1',
+    'maxaveragebitrate=128000',
+    'usedtx=0',
+  ];
+  const audioStripPrefixes = ['stereo=', 'sprop-stereo=', 'maxaveragebitrate=', 'usedtx='];
+
+  const tunedBlocks = blocks.map((block) => {
+    const header = block[0] ?? '';
+    if (header.startsWith('m=video')) {
+      const videoPts = new Set<string>();
+      for (const line of block) {
+        const match = /^a=rtpmap:(\d+)\s+(H264|VP9|AV1|VP8)\b/i.exec(line);
+        if (match?.[1]) {
+          videoPts.add(match[1]);
+        }
+      }
+      const existingFmtpPts = new Set<string>();
+      for (const line of block) {
+        const match = /^a=fmtp:(\d+)\b/.exec(line);
+        if (match?.[1]) {
+          existingFmtpPts.add(match[1]);
+        }
+      }
+
+      const filtered = block.filter((line) => !/^b=AS:/i.test(line));
+      const hasCLine = filtered.some((line) => line.startsWith('c='));
+      let insertedBLine = false;
+      const out: string[] = [];
+
+      for (const line of filtered) {
+        const fmtpMatch = /^a=fmtp:(\d+)\b/.exec(line);
+        if (fmtpMatch?.[1] && videoPts.has(fmtpMatch[1])) {
+          out.push(mergeFmtpLine(line, videoStripPrefixes, videoBitrateParams));
+          continue;
+        }
+        out.push(line);
+
+        if (!insertedBLine && ((hasCLine && line.startsWith('c=')) || (!hasCLine && line.startsWith('m=video')))) {
+          out.push(`b=AS:${maxKbps}`);
+          insertedBLine = true;
+        }
+
+        const rtpmapMatch = /^a=rtpmap:(\d+)\s+(H264|VP9|AV1|VP8)\b/i.exec(line);
+        if (rtpmapMatch?.[1] && !existingFmtpPts.has(rtpmapMatch[1])) {
+          out.push(`a=fmtp:${rtpmapMatch[1]} ${videoBitrateParams.join(';')}`);
+          existingFmtpPts.add(rtpmapMatch[1]);
+        }
+      }
+      return out;
+    }
+
+    if (header.startsWith('m=audio')) {
+      const opusPts = new Set<string>();
+      for (const line of block) {
+        const match = /^a=rtpmap:(\d+)\s+opus\/48000\b/i.exec(line);
+        if (match?.[1]) {
+          opusPts.add(match[1]);
+        }
+      }
+      const existingFmtpPts = new Set<string>();
+      for (const line of block) {
+        const match = /^a=fmtp:(\d+)\b/.exec(line);
+        if (match?.[1]) {
+          existingFmtpPts.add(match[1]);
+        }
+      }
+
+      const out: string[] = [];
+      for (const line of block) {
+        const fmtpMatch = /^a=fmtp:(\d+)\b/.exec(line);
+        if (fmtpMatch?.[1] && opusPts.has(fmtpMatch[1])) {
+          out.push(mergeFmtpLine(line, audioStripPrefixes, audioStereoParams));
+          continue;
+        }
+        out.push(line);
+
+        const rtpmapMatch = /^a=rtpmap:(\d+)\s+opus\/48000\b/i.exec(line);
+        if (rtpmapMatch?.[1] && !existingFmtpPts.has(rtpmapMatch[1])) {
+          out.push(
+            `a=fmtp:${rtpmapMatch[1]} minptime=10;useinbandfec=1;${audioStereoParams.join(';')}`
+          );
+          existingFmtpPts.add(rtpmapMatch[1]);
+        }
+      }
+      return out;
+    }
+
+    return block;
+  });
+
+  return tunedBlocks.flat().join(eol);
+}
+
+function preferHighQualityCodecs(pc: RTCPeerConnection): void {
+  if (
+    typeof RTCRtpSender === 'undefined' ||
+    typeof RTCRtpSender.getCapabilities !== 'function' ||
+    typeof pc.getTransceivers !== 'function'
+  ) {
+    return;
+  }
+  const caps = RTCRtpSender.getCapabilities('video');
+  if (!caps?.codecs?.length) return;
+
+  const scoreMime = (mime: string): number => {
+    const lower = mime.toLowerCase();
+    if (lower === 'video/h264') return 0;
+    if (lower === 'video/vp9') return 1;
+    if (lower === 'video/av1') return 2;
+    return 3;
+  };
+
+  const ordered = [...caps.codecs].sort((a, b) => scoreMime(a.mimeType) - scoreMime(b.mimeType));
+  for (const transceiver of pc.getTransceivers()) {
+    const kind = transceiver.sender?.track?.kind ?? transceiver.receiver?.track?.kind;
+    if (kind === 'video' && typeof transceiver.setCodecPreferences === 'function') {
+      try {
+        transceiver.setCodecPreferences(ordered);
+      } catch {
+        // Browser or driver rejected custom codec order; fall back cleanly
+      }
+    }
+  }
+}
 
 interface HostPeerEntry {
   pc: RTCPeerConnection;
@@ -45,7 +268,7 @@ function isUserCancelError(err: unknown): boolean {
 export class WebRtcScreenStreamManager {
   private localStream: MediaStream | null = null;
   private activeStreamId: string | null = null;
-  private activeQuality: StreamQuality = '720p30';
+  private activeQuality: StreamQuality = '1080p30';
   private readonly hostPeers = new Map<string, HostPeerEntry>();
 
   private viewerPeer: RTCPeerConnection | null = null;
@@ -56,12 +279,15 @@ export class WebRtcScreenStreamManager {
   private viewerDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private viewerConnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private remoteStream: MediaStream | null = null;
+  private lastStatsSample: { peerId: string; bytes: number; timestamp: number } | null = null;
 
   constructor(private readonly callbacks: WebRtcManagerCallbacks) {}
 
   setActiveStreamMeta(streamId: string | null, quality: StreamQuality): void {
     this.activeStreamId = streamId;
-    this.activeQuality = quality;
+    if (!this.localStream) {
+      this.activeQuality = quality;
+    }
   }
 
   private async captureScreen(
@@ -94,10 +320,12 @@ export class WebRtcScreenStreamManager {
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
+            channelCount: 2,
+            sampleRate: 48_000,
           }
         : false,
       selfBrowserSurface: 'exclude',
-      surfaceSwitching: 'include',
+      surfaceSwitching: 'exclude',
       systemAudio: 'exclude',
     };
 
@@ -154,6 +382,7 @@ export class WebRtcScreenStreamManager {
       }
     }
     this.hostPeers.clear();
+    this.lastStatsSample = null;
   }
 
   private stopLocalMediaTracks(stream: MediaStream | null): void {
@@ -208,17 +437,12 @@ export class WebRtcScreenStreamManager {
 
     const nextVideo = nextStream.getVideoTracks()[0] ?? null;
     const nextAudio = nextStream.getAudioTracks()[0] ?? null;
-    const preset = QUALITY_PRESETS[quality];
 
     const replacePromises: Array<Promise<void>> = [];
     for (const entry of this.hostPeers.values()) {
       for (const sender of entry.pc.getSenders()) {
         if (sender.track?.kind === 'video' && nextVideo) {
-          replacePromises.push(
-            sender.replaceTrack(nextVideo).then(async () => {
-              await this.applyVideoBitrate(sender, preset.maxBitrate);
-            })
-          );
+          replacePromises.push(sender.replaceTrack(nextVideo));
         } else if (sender.track?.kind === 'audio' && nextAudio) {
           replacePromises.push(sender.replaceTrack(nextAudio));
         }
@@ -228,24 +452,103 @@ export class WebRtcScreenStreamManager {
     await Promise.allSettled(replacePromises);
     this.localStream = nextStream;
     this.activeQuality = quality;
+    await this.rebalanceAllHostPeers();
     this.callbacks.onLocalStreamChange(nextStream);
     this.stopLocalMediaTracks(prevStream);
   }
 
-  private async applyVideoBitrate(
-    sender: RTCRtpSender,
-    maxBitrate: number
-  ): Promise<void> {
-    try {
-      const params = sender.getParameters();
-      if (!params.encodings || params.encodings.length === 0) {
-        params.encodings = [{ maxBitrate }];
-      } else {
-        params.encodings[0] = { ...params.encodings[0], maxBitrate };
+  async updateQuality(quality: StreamQuality): Promise<void> {
+    this.activeQuality = quality;
+    const preset = QUALITY_PRESETS[quality];
+    const videoTrack = this.localStream?.getVideoTracks()[0];
+    if (videoTrack && typeof videoTrack.applyConstraints === 'function') {
+      try {
+        await videoTrack.applyConstraints({
+          width: { ideal: preset.width, max: preset.width },
+          height: { ideal: preset.height, max: preset.height },
+          frameRate: { ideal: preset.frameRate, max: preset.frameRate },
+        });
+      } catch {
+        // Some sources disallow dynamic capture constraint changes; encoding parameters still adjust
       }
-      await sender.setParameters(params);
-    } catch {
-      // Some browsers restrict setParameters before negotiation settles
+    }
+    await this.rebalanceAllHostPeers();
+  }
+
+  private async rebalanceAllHostPeers(): Promise<void> {
+    await Promise.allSettled(
+      Array.from(this.hostPeers.values(), (entry) => this.applyPeerEncodingParameters(entry.pc))
+    );
+  }
+
+  private async applyPeerEncodingParameters(pc: RTCPeerConnection): Promise<void> {
+    if (typeof pc.getSenders !== 'function') return;
+    const preset = QUALITY_PRESETS[this.activeQuality] ?? QUALITY_PRESETS['1080p30'];
+    const maxBitrate = computeEffectiveBitrateBps(preset, Math.max(1, this.hostPeers.size));
+
+    for (const sender of pc.getSenders()) {
+      if (
+        typeof sender.getParameters !== 'function' ||
+        typeof sender.setParameters !== 'function'
+      ) {
+        continue;
+      }
+
+      if (sender.track?.kind === 'video') {
+        const params = sender.getParameters();
+        const baseEncoding = params.encodings?.[0] ?? {};
+        try {
+          await sender.setParameters({
+            ...params,
+            degradationPreference: 'maintain-resolution',
+            encodings: [
+              {
+                ...baseEncoding,
+                maxBitrate,
+                maxFramerate: preset.frameRate,
+                scaleResolutionDownBy: 1,
+                priority: 'high',
+                networkPriority: 'high',
+              },
+            ],
+          } as RTCRtpSendParameters);
+        } catch {
+          try {
+            await sender.setParameters({
+              ...params,
+              degradationPreference: 'maintain-resolution',
+              encodings: [
+                {
+                  ...baseEncoding,
+                  maxBitrate,
+                  maxFramerate: preset.frameRate,
+                  scaleResolutionDownBy: 1,
+                },
+              ],
+            });
+          } catch {
+            try {
+              await sender.setParameters({
+                ...params,
+                encodings: [{ ...baseEncoding, maxBitrate }],
+              });
+            } catch {
+              // Ignore if sender is not active or browser blocks pre-negotiation setParameters
+            }
+          }
+        }
+      } else if (sender.track?.kind === 'audio') {
+        const params = sender.getParameters();
+        const baseEncoding = params.encodings?.[0] ?? {};
+        try {
+          await sender.setParameters({
+            ...params,
+            encodings: [{ ...baseEncoding, maxBitrate: 128_000 }],
+          });
+        } catch {
+          // Ignore audio parameter errors on older browsers
+        }
+      }
     }
   }
 
@@ -261,13 +564,11 @@ export class WebRtcScreenStreamManager {
     const entry: HostPeerEntry = { pc, pendingIce: [] };
     this.hostPeers.set(viewerId, entry);
 
-    const preset = QUALITY_PRESETS[this.activeQuality];
     for (const track of this.localStream.getTracks()) {
-      const sender = pc.addTrack(track, this.localStream);
-      if (track.kind === 'video') {
-        void this.applyVideoBitrate(sender, preset.maxBitrate);
-      }
+      pc.addTrack(track, this.localStream);
     }
+    preferHighQualityCodecs(pc);
+    await this.rebalanceAllHostPeers();
 
     pc.onicecandidate = (evt) => {
       if (!evt.candidate || this.hostPeers.get(viewerId)?.pc !== pc) return;
@@ -289,23 +590,33 @@ export class WebRtcScreenStreamManager {
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        if (this.hostPeers.get(viewerId)?.pc === pc) {
-          this.handleViewerLeft(viewerId);
-        }
+      if (this.hostPeers.get(viewerId)?.pc !== pc) return;
+      if (pc.connectionState === 'connected') {
+        void this.applyPeerEncodingParameters(pc);
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        this.handleViewerLeft(viewerId);
       }
     };
 
     try {
       const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      if (!offer.sdp || this.hostPeers.get(viewerId)?.pc !== pc) return;
+      const rawSdp = offer.sdp ?? '';
+      const tunedSdp = rawSdp
+        ? tuneSdpForQuality(rawSdp, this.activeQuality, this.hostPeers.size)
+        : rawSdp;
+      try {
+        await pc.setLocalDescription({ type: offer.type, sdp: tunedSdp });
+      } catch {
+        await pc.setLocalDescription(offer);
+      }
+      const finalSdp = pc.localDescription?.sdp || tunedSdp || rawSdp;
+      if (!finalSdp || this.hostPeers.get(viewerId)?.pc !== pc) return;
       this.callbacks.sendWs({
         type: 'stream:signal',
         payload: {
           targetParticipantId: viewerId,
           streamId,
-          signal: { kind: 'offer', sdp: offer.sdp },
+          signal: { kind: 'offer', sdp: finalSdp },
         },
       });
     } catch {
@@ -323,6 +634,12 @@ export class WebRtcScreenStreamManager {
       // ignore
     }
     this.hostPeers.delete(viewerId);
+    if (this.lastStatsSample?.peerId === viewerId) {
+      this.lastStatsSample = null;
+    }
+    if (this.hostPeers.size > 0) {
+      void this.rebalanceAllHostPeers();
+    }
   }
 
   startViewing(): void {
@@ -369,6 +686,7 @@ export class WebRtcScreenStreamManager {
     this.viewerStreamId = null;
     this.viewerTracks.clear();
     this.viewerPendingIceByStream.clear();
+    this.lastStatsSample = null;
     if (this.remoteStream) {
       this.remoteStream = null;
       this.callbacks.onRemoteStreamChange(null);
@@ -402,6 +720,7 @@ export class WebRtcScreenStreamManager {
       if (!entry || this.activeStreamId !== streamId) return;
       try {
         await entry.pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
+        await this.applyPeerEncodingParameters(entry.pc);
         for (const cand of entry.pendingIce) {
           try {
             await entry.pc.addIceCandidate(cand);
@@ -561,14 +880,23 @@ export class WebRtcScreenStreamManager {
         }
       }
       const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      if (!answer.sdp || this.viewerPeer !== pc) return;
+      const rawAnswerSdp = answer.sdp ?? '';
+      const tunedAnswerSdp = rawAnswerSdp
+        ? tuneSdpForQuality(rawAnswerSdp, this.activeQuality, 1)
+        : rawAnswerSdp;
+      try {
+        await pc.setLocalDescription({ type: answer.type, sdp: tunedAnswerSdp });
+      } catch {
+        await pc.setLocalDescription(answer);
+      }
+      const finalAnswerSdp = pc.localDescription?.sdp || tunedAnswerSdp || rawAnswerSdp;
+      if (!finalAnswerSdp || this.viewerPeer !== pc) return;
       this.callbacks.sendWs({
         type: 'stream:signal',
         payload: {
           targetParticipantId: hostParticipantId,
           streamId,
-          signal: { kind: 'answer', sdp: answer.sdp },
+          signal: { kind: 'answer', sdp: finalAnswerSdp },
         },
       });
     } catch {
@@ -578,12 +906,148 @@ export class WebRtcScreenStreamManager {
     }
   }
 
+  async getLiveStats(): Promise<StreamLiveStats | null> {
+    try {
+      type VideoRtpReport = {
+        type?: string;
+        kind?: string;
+        mediaType?: string;
+        frameWidth?: number;
+        frameHeight?: number;
+        framesPerSecond?: number;
+        codecId?: string;
+        bytesSent?: number;
+        bytesReceived?: number;
+        timestamp?: number;
+      };
+
+      if (this.localStream) {
+        let chosenPeerId: string | null = null;
+        let chosenPc: RTCPeerConnection | null = null;
+        for (const [peerId, entry] of this.hostPeers.entries()) {
+          chosenPeerId = peerId;
+          chosenPc = entry.pc;
+          if (entry.pc.connectionState === 'connected') break;
+        }
+        if (chosenPc && chosenPeerId && typeof chosenPc.getStats === 'function') {
+          const stats = await chosenPc.getStats();
+          let bestOutbound: VideoRtpReport | null = null;
+          for (const raw of stats.values()) {
+            const r = raw as VideoRtpReport;
+            if (r.type === 'outbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) {
+              if (
+                !bestOutbound ||
+                (r.frameWidth ?? 0) > (bestOutbound.frameWidth ?? 0) ||
+                (r.bytesSent ?? 0) > (bestOutbound.bytesSent ?? 0)
+              ) {
+                bestOutbound = r;
+              }
+            }
+          }
+          if (bestOutbound) {
+            const width = Number(bestOutbound.frameWidth ?? 0);
+            const height = Number(bestOutbound.frameHeight ?? 0);
+            const fps = Math.round(Number(bestOutbound.framesPerSecond ?? 0));
+            const bytes = Number(bestOutbound.bytesSent ?? 0);
+            const ts = Number(bestOutbound.timestamp ?? performance.now());
+            let codec: string | null = null;
+            if (bestOutbound.codecId) {
+              const codecReport = stats.get(bestOutbound.codecId) as { mimeType?: string } | undefined;
+              if (codecReport?.mimeType) {
+                codec = codecReport.mimeType.replace(/^video\//i, '').toUpperCase();
+              }
+            }
+            let bitrateKbps = 0;
+            if (
+              this.lastStatsSample &&
+              this.lastStatsSample.peerId === chosenPeerId &&
+              ts > this.lastStatsSample.timestamp &&
+              bytes >= this.lastStatsSample.bytes
+            ) {
+              const dtSec = (ts - this.lastStatsSample.timestamp) / 1000;
+              if (dtSec > 0.1) {
+                bitrateKbps = Math.round(((bytes - this.lastStatsSample.bytes) * 8) / dtSec / 1000);
+              }
+            }
+            this.lastStatsSample = { peerId: chosenPeerId, bytes, timestamp: ts };
+            if (width > 0 || bitrateKbps > 0) {
+              return { width, height, fps, bitrateKbps, codec };
+            }
+          }
+        }
+        const trackSettings = this.localStream.getVideoTracks()[0]?.getSettings?.();
+        if (trackSettings?.width && trackSettings?.height) {
+          return {
+            width: trackSettings.width,
+            height: trackSettings.height,
+            fps: Math.round(trackSettings.frameRate ?? 0),
+            bitrateKbps: 0,
+            codec: null,
+          };
+        }
+        return null;
+      }
+
+      if (this.viewerPeer && typeof this.viewerPeer.getStats === 'function') {
+        const stats = await this.viewerPeer.getStats();
+        let bestInbound: VideoRtpReport | null = null;
+        for (const raw of stats.values()) {
+          const r = raw as VideoRtpReport;
+          if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) {
+            if (
+              !bestInbound ||
+              (r.frameWidth ?? 0) > (bestInbound.frameWidth ?? 0) ||
+              (r.bytesReceived ?? 0) > (bestInbound.bytesReceived ?? 0)
+            ) {
+              bestInbound = r;
+            }
+          }
+        }
+        if (bestInbound) {
+          const width = Number(bestInbound.frameWidth ?? 0);
+          const height = Number(bestInbound.frameHeight ?? 0);
+          const fps = Math.round(Number(bestInbound.framesPerSecond ?? 0));
+          const bytes = Number(bestInbound.bytesReceived ?? 0);
+          const ts = Number(bestInbound.timestamp ?? performance.now());
+          let codec: string | null = null;
+          if (bestInbound.codecId) {
+            const codecReport = stats.get(bestInbound.codecId) as { mimeType?: string } | undefined;
+            if (codecReport?.mimeType) {
+              codec = codecReport.mimeType.replace(/^video\//i, '').toUpperCase();
+            }
+          }
+          let bitrateKbps = 0;
+          const viewerKey = `viewer:${this.viewerStreamId ?? ''}`;
+          if (
+            this.lastStatsSample &&
+            this.lastStatsSample.peerId === viewerKey &&
+            ts > this.lastStatsSample.timestamp &&
+            bytes >= this.lastStatsSample.bytes
+          ) {
+            const dtSec = (ts - this.lastStatsSample.timestamp) / 1000;
+            if (dtSec > 0.1) {
+              bitrateKbps = Math.round(((bytes - this.lastStatsSample.bytes) * 8) / dtSec / 1000);
+            }
+          }
+          this.lastStatsSample = { peerId: viewerKey, bytes, timestamp: ts };
+          if (width > 0 || bitrateKbps > 0) {
+            return { width, height, fps, bitrateKbps, codec };
+          }
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   stopHosting(notifyServer = true): void {
     const hadStream = Boolean(this.localStream || this.activeStreamId);
     this.closeHostPeers();
     this.stopLocalMediaTracks(this.localStream);
     this.localStream = null;
     this.activeStreamId = null;
+    this.lastStatsSample = null;
     this.callbacks.onLocalStreamChange(null);
     if (notifyServer && hadStream) {
       this.callbacks.sendWs({ type: 'stream:stop', payload: {} });
@@ -593,5 +1057,6 @@ export class WebRtcScreenStreamManager {
   dispose(): void {
     this.stopHosting(false);
     this.stopViewing(false);
+    this.lastStatsSample = null;
   }
 }
