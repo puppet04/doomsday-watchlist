@@ -1,23 +1,23 @@
-# Maratona Vingadores: Doomsday — Sala Colaborativa
+# Maratona Vingadores: Secret Wars — Sala Colaborativa
 
-> Watchlist colaborativa em tempo real para organizar e assistir aos filmes e séries pré-requisitos de **Vingadores: Doomsday** em call com os amigos — **sem cadastro, sem login e 100% gratuita na nuvem**.
+> Watchlist colaborativa em tempo real para organizar e assistir aos filmes e séries pré-requisitos de **Vingadores: Secret Wars** (estreia em **17/12/2027**) em call com os amigos — **sem cadastro, sem login e 100% gratuita na nuvem**.
 
-[![Acesse ao Vivo](https://img.shields.io/badge/Acessar_Ao_Vivo-GitHub_Pages-10b981?style=for-the-badge&logo=github)](https://puppet04.github.io/doomsday-watchlist/)
+[![Acesse ao Vivo](https://img.shields.io/badge/Acessar_Ao_Vivo-GitHub_Pages-e11d48?style=for-the-badge&logo=github)](https://puppet04.github.io/doomsday-watchlist/)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![Fastify 5](https://img.shields.io/badge/Fastify-5-000000?style=flat-square&logo=fastify&logoColor=white)
-![WebSockets](https://img.shields.io/badge/Realtime-WebSockets-22c55e?style=flat-square)
-![Turso & SQLite](https://img.shields.io/badge/Database-Turso_%2F_SQLite-4FF8D2?style=flat-square)
+![WebSockets](https://img.shields.io/badge/Realtime-WebSockets-e11d48?style=flat-square)
+![Turso & SQLite](https://img.shields.io/badge/Database-Turso_%2F_SQLite-38bdf8?style=flat-square)
 ![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
-![Playwright E2E](https://img.shields.io/badge/Playwright_E2E-73_tests-2EAD33?style=flat-square&logo=playwright&logoColor=white)
+![Playwright E2E](https://img.shields.io/badge/Playwright_E2E-73_tests-be123c?style=flat-square&logo=playwright&logoColor=white)
 
 ---
 
 ## Sobre o Projeto
 
-Este projeto nasceu com uma ideia simples: transformar a maratona de preparação para **Vingadores: Doomsday** com os amigos em call (Discord / WhatsApp / Meet) em uma experiência **interativa, sincronizada e sem burocracia**.
+Este projeto nasceu com uma ideia simples: transformar a maratona de preparação para **Vingadores: Secret Wars** com os amigos em call (Discord / WhatsApp / Meet) em uma experiência **interativa, sincronizada, leve e sem burocracia**.
 
-Em vez de listas estáticas ou planilhas compartilhadas, a aplicação entrega salas colaborativas ao vivo com votação secreta, contagem regressiva sincronizada para dar `PLAY!` junto, painel exclusivo para o Host da call e persistência em nuvem que nunca perde o histórico do grupo.
+Em vez de listas estáticas ou planilhas compartilhadas, a aplicação entrega salas colaborativas ao vivo em tema **vermelho carmesim** com votação secreta, contagem regressiva sincronizada para dar `PLAY!` junto, transmissão de tela P2P Full HD, painel exclusivo para o Host da call e persistência em nuvem que nunca perde o histórico do grupo.
 
 ---
 
@@ -38,21 +38,26 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 
 ### Catálogo, Pôsteres & Progresso
 - **13 títulos curados** (`36h 40min` no total, incluindo filmes e as duas temporadas completas de *Loki*) divididos nos **4 universos da saga**: `Terra-616`, `Terra-10005`, `Terra-828` e `Multiverso / AVT`.
-- **Pôsteres oficiais via TMDB CDN** com fallback automático para **13 pôsteres exclusivos em SVG inline** caso a rede ou CDN esteja bloqueada.
-- **Controle pessoal vs. grupo:** marcação coletiva (`Assistido`) independente da tag pessoal **`Já vi antes`**, filtros por universo/status, busca por título e ordenação por nota ou duração.
+- **Pôsteres oficiais via TMDB CDN** (`decoding="async"`, dimensões intrínsecas para evitar layout shift) com fallback automático para **13 pôsteres exclusivos em SVG inline**.
+- **Controle pessoal vs. grupo:** marcação coletiva (`Assistido`) independente da tag pessoal **`Já vi antes`**, filtros por universo/status com contador (`Mostrando X de Y`) e botão **Limpar filtros**, busca por título e ordenação por nota ou duração.
 
 ### Votação ao Vivo & Watch Party para Call
 - **Votação atômica em tempo real:** voto único alternável (votar, trocar ou retirar voto) apenas em filmes ainda pendentes.
 - **`🎭 Voto Secreto` (Blind Voting):** enquanto a votação está aberta, o servidor oculta completamente a contagem parcial e quem votou em quê — só revelando quando o Host encerrar.
 - **Roleta de desempate sincronizada:** sorteio animado ou escolha manual do Host com celebração em confete.
-- **Watch Party sincronizada:** lista de presença ao vivo com coroa do Host (`♛`), check de prontidão (**"🍿 Tô pronto!"**), contagem regressiva **`3, 2, 1, PLAY!`** compensada pelo relógio do servidor com aviso sonoro (Web Audio API), timer compartilhado e botão **"Pedir Pausa ⏸"**.
-- **Transmissão de Tela ao Vivo (WebRTC P2P):** o Host pode compartilhar a aba ou janela do filme direto no player do site (com áudio da guia, controle de volume, tela cheia com reações e até **6 espectadores simultâneos** em modo P2P gratuito, além de guia rápido anti-tela preta para streamings com DRM).
+- **Watch Party sincronizada:** lista de presença ao vivo com coroa do Host (`♛`), check de prontidão (**"🍿 Tô pronto!"**), contagem regressiva **`3, 2, 1, PLAY!`** compensada pelo relógio do servidor com aviso sonoro (Web Audio API com `AudioContext` reutilizado), timer compartilhado e botão **"Pedir Pausa ⏸"**.
+- **Transmissão de Tela ao Vivo (WebRTC P2P):** o Host pode compartilhar a aba ou janela do filme direto no player do site em **Full HD (`1080p30`/`1080p60`)**, áudio estéreo Opus, tela cheia com reações flutuantes para Host e espectadores (até **6 espectadores simultâneos** em modo P2P gratuito) e guia rápido anti-tela preta para streamings com DRM.
 - **Reações flutuantes ao vivo:** 7 emojis (`🔥 🤯 😂 😭 👏 🍿 💚`) com limite anti-spam (`5 / 3s`) e botão para silenciar.
 
 ### Apresentação, Reviews & Backup
 - **Modo Slides & Host Spotlight:** navegue pelo teclado (`←`, `→`, `ESC`) com opção para o Host apresentar o slide ativo para toda a sala (**"Seguir o Host"** / **"Navegar Livre"**).
 - **Avaliações com proteção de spoiler:** notas de 1 a 5 estrelas, comentários de até 200 caracteres com blur opcional de spoiler, **Pódio da Maratona** (Top filmes e médias por universo) e **Feed da Sala** (últimos 50 eventos em tempo real).
 - **Filmes extras & Backup JSON:** o Host pode adicionar títulos personalizados (URL manual ou busca no TMDB quando configurada), bloquear edições de convidados (`lockProgress`) e **Exportar / Importar Backup JSON** sanitizado.
+
+### Performance & Fluidez
+- **Code-splitting sob demanda:** `LiveStreamPanel`, `SlidesView`, `PodiumModal`, `ReviewModal`, `ActivityFeedDrawer`, `CustomMovieModal`, `HostAuthModal` e `canvas-confetti` são carregados apenas quando abertos/usados.
+- **Renderização enxuta:** contextos isolados para `Toasts` e `Reações` flutuantes, `RoomContext` memoizado, `CountdownClock` isolado, `React.memo` nos cards/pôsteres/painéis, `content-visibility: auto` na grade de filmes e reconexão instantânea do WebSocket ao voltar para a aba (`visibilitychange` / `online`).
+- **Cache HTTP otimizado:** `Cache-Control: immutable` de 1 ano para assets versionados (`/assets/*`), `no-cache` no `index.html` e `no-store, private` em todas as APIs.
 
 ---
 
@@ -88,12 +93,12 @@ doomsday-watchlist/
 
 | Camada | Tecnologias e APIs | Papel no Projeto |
 | :--- | :--- | :--- |
-| **Frontend** | React 19, TypeScript 5.9, Vite 8, Tailwind CSS v4, Lucide React, Canvas Confetti, Web Audio API | Interface responsiva (até 320px), modo Grade/Slides, áudio na contagem e modo Solo (`localStorage`). |
+| **Frontend** | React 19, TypeScript 5.9, Vite 8, Tailwind CSS v4, Lucide React, Canvas Confetti, Web Audio API | Interface responsiva (até 320px), tema carmesim Secret Wars, code-splitting, modo Grade/Slides e modo Solo (`localStorage`). |
 | **Backend & Realtime** | Node.js 22, Fastify 5, `@fastify/websocket` (`ws`), `@fastify/cors`, `@fastify/static`, Zod | API REST tipada, broadcast em tempo real por sala, rate limiting e proteção de rotas do Host. |
 | **Banco de Dados** | Turso (`@libsql/client`), SQLite WAL (`better-sqlite3`) | Persistência gratuita em nuvem no Render (sem resetar dados) e banco local rápido para desenvolvimento. |
 | **Mídia & APIs Externas** | TMDB Image CDN (`image.tmdb.org`), API REST do TMDB (busca opcional de títulos extras) | Pôsteres oficiais em alta resolução com fallback SVG automático e busca opcional de filmes extras. |
 | **Infraestrutura & Deploy** | GitHub Pages, GitHub Actions, Render (Docker Blueprint), Cloudflare Tunnel (`cloudflared`) | Hospedagem 100% gratuita para frontend + backend + banco em nuvem, sem custos fixos. |
-| **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **47 testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS, CSRF e fallback offline. |
+| **Qualidade & Testes** | Vitest, Testing Library (`jsdom`), Playwright | **Testes unitários/integração** + **73 testes E2E** cobrindo auth, WebSockets, XSS, CSRF, mobile e fallback offline. |
 | **Workflow & Ferramentas** | Google Antigravity, Google Gemini, Git | Apoio na prototipagem inicial, aceleração do desenvolvimento, revisão técnica e validação de cenários de teste. |
 
 ---

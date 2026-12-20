@@ -35,9 +35,9 @@ export function HostAuthModal({
 
   return (
     <Modal open={open} onClose={onClose} title="Autenticar Modo Host" maxWidthClass="max-w-sm">
-      <p className="text-xs text-slate-400 mb-4">
+      <p className="text-xs text-zinc-400 mb-4">
         Digite o PIN definido ao criar a sala{' '}
-        <strong className="text-emerald-300">{room?.code ?? '---'}</strong> para assumir o
+        <strong className="text-rose-300">{room?.code ?? '---'}</strong> para assumir o
         controle.
       </p>
       <form onSubmit={handleSubmit} className="space-y-3">
@@ -49,13 +49,13 @@ export function HostAuthModal({
           onChange={(e) => setPin(e.target.value)}
           placeholder="PIN do Host"
           aria-label="PIN do Host"
-          className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white tracking-[0.3em] text-sm"
+          className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-zinc-700 focus:border-crimson-400 focus:outline-none text-white tracking-[0.3em] text-sm"
         />
         {error && <p className="text-xs text-red-400">{error}</p>}
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-doom-400 text-obsidian-950 font-display text-base font-bold uppercase tracking-wider transition cursor-pointer"
+          className="w-full py-3 rounded-xl bg-rose-600 hover:bg-crimson-400 text-white font-display text-base font-bold uppercase tracking-wider transition cursor-pointer"
         >
           {loading ? 'Validando...' : 'Ativar Modo Host'}
         </button>

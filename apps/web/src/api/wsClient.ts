@@ -120,6 +120,23 @@ export class RoomWsClient {
     }
   }
 
+  reconnectNow(): void {
+    if (this.closedManually || !this.wsUrl) return;
+    if (
+      this.socket &&
+      (this.socket.readyState === WebSocket.OPEN ||
+        this.socket.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempt = 0;
+    this.openSocket(true);
+  }
+
   disconnect(): void {
     this.closedManually = true;
     this.stopHeartbeat();

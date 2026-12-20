@@ -1,4 +1,3 @@
-import confetti from 'canvas-confetti';
 import {
   createContext,
   useCallback,
@@ -251,15 +250,46 @@ function triggerConfetti(isBig = false): void {
     ) {
       return;
     }
-    void confetti({
-      particleCount: isBig ? 90 : 45,
-      spread: isBig ? 85 : 65,
-      origin: { y: 0.65 },
-      colors: ['#00e676', '#10b981', '#facc15', '#ffffff'],
-    });
+    void import('canvas-confetti')
+      .then((mod) =>
+        mod.default({
+          particleCount: isBig ? 90 : 45,
+          spread: isBig ? 85 : 65,
+          origin: { y: 0.65 },
+          colors: ['#ff2e4c', '#e11d48', '#ffffff', '#e2e8f0'],
+        })
+      )
+      .catch(() => {
+        // ignore in headless/jsdom
+      });
   } catch {
     // ignore in headless/jsdom
   }
+}
+
+interface ToastContextValue {
+  toasts: ToastItem[];
+}
+
+interface ReactionsContextValue {
+  floatingReactions: FloatingReactionItem[];
+  reactionsMuted: boolean;
+  setReactionsMuted: (muted: boolean) => void;
+}
+
+const ToastContext = createContext<ToastContextValue>({ toasts: [] });
+const ReactionsContext = createContext<ReactionsContextValue>({
+  floatingReactions: [],
+  reactionsMuted: false,
+  setReactionsMuted: () => {},
+});
+
+export function useToasts(): ToastContextValue {
+  return useContext(ToastContext);
+}
+
+export function useReactions(): ReactionsContextValue {
+  return useContext(ReactionsContext);
 }
 
 interface RoomContextValue {
@@ -275,8 +305,6 @@ interface RoomContextValue {
   token: string | null;
   wsStatus: WsConnectionStatus;
   clockOffsetMs: number;
-  toasts: ToastItem[];
-  floatingReactions: FloatingReactionItem[];
   reactionsMuted: boolean;
   setReactionsMuted: (muted: boolean) => void;
   pauseRequestNotice: PauseRequestNotice | null;
@@ -419,6 +447,14 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const clockOffsetRef = useRef(0);
+  const updateClockOffset = useCallback((nextOffsetMs: number) => {
+    if (!Number.isFinite(nextOffsetMs)) return;
+    if (Math.abs(nextOffsetMs - clockOffsetRef.current) > 150) {
+      clockOffsetRef.current = nextOffsetMs;
+      setClockOffsetMs(nextOffsetMs);
+    }
+  }, []);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [floatingReactions, setFloatingReactions] = useState<FloatingReactionItem[]>([]);
@@ -587,14 +623,14 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     (event: WsServerEvent) => {
       switch (event.type) {
         case 'room:snapshot': {
-          setClockOffsetMs(event.payload.serverTime - Date.now());
+          updateClockOffset(event.payload.serverTime - Date.now());
           setRoom(event.payload.room);
           return;
         }
         case 'time:pong': {
           const rtt = Date.now() - event.payload.clientSentAt;
           const approxServerNow = event.payload.serverTime + rtt / 2;
-          setClockOffsetMs(approxServerNow - Date.now());
+          updateClockOffset(approxServerNow - Date.now());
           return;
         }
         case 'presence:updated': {
@@ -678,7 +714,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
           return;
         }
         case 'watch_session:updated': {
-          setClockOffsetMs(event.payload.serverTime - Date.now());
+          updateClockOffset(event.payload.serverTime - Date.now());
           if (!event.payload.watchSession) {
             setPauseRequestNotice(null);
           }
@@ -793,7 +829,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [resyncRoom, runTiebreakAnimation, showToast, spawnFloatingReaction, token]
+    [resyncRoom, runTiebreakAnimation, showToast, spawnFloatingReaction, token, updateClockOffset]
   );
 
   // Manage WebRTC P2P stream lifecycle per active online room
@@ -859,7 +895,17 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     wsRef.current = client;
     client.connect();
 
+    const handleFastReconnect = () => {
+      if (document.visibilityState === 'visible') {
+        client.reconnectNow();
+      }
+    };
+    window.addEventListener('online', handleFastReconnect);
+    document.addEventListener('visibilitychange', handleFastReconnect);
+
     return () => {
+      window.removeEventListener('online', handleFastReconnect);
+      document.removeEventListener('visibilitychange', handleFastReconnect);
       client.disconnect();
       if (wsRef.current === client) {
         wsRef.current = null;
@@ -916,7 +962,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
                 setRoom(snap.room);
                 setParticipantId(saved.participantId);
                 setToken(saved.token);
-                setClockOffsetMs(snap.serverTime - Date.now());
+                updateClockOffset(snap.serverTime - Date.now());
                 setRecentRooms(
                   saveRecentRoomEntry({
                     code: snap.room.code,
@@ -1190,7 +1236,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         setRoom(snap.room);
         setParticipantId(saved.participantId);
         setToken(saved.token);
-        setClockOffsetMs(snap.serverTime - Date.now());
+        updateClockOffset(snap.serverTime - Date.now());
         syncRoomCodeToUrl(snap.room.code);
         setLobbyOpen(false);
         showToast(meNow?.isHost ? 'Reconectado como Host!' : 'Reconectado à sala!', 'success');
@@ -1938,7 +1984,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       }
       const { code, token: authToken } = requireOnlineAuth();
       const res = await http.startWatchCountdown(code, authToken, seconds);
-      setClockOffsetMs(res.serverTime - Date.now());
+      updateClockOffset(res.serverTime - Date.now());
       setRoom((prev) =>
         prev
           ? {
@@ -1987,7 +2033,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       }
       const { code, token: authToken } = requireOnlineAuth();
       const res = await http.controlWatchPlayback(code, authToken, input);
-      setClockOffsetMs(res.serverTime - Date.now());
+      updateClockOffset(res.serverTime - Date.now());
       setRoom((prev) =>
         prev
           ? {
@@ -2328,98 +2374,194 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     setIsWatchingStream(false);
   }, []);
 
-  const value: RoomContextValue = {
-    bootstrapping,
-    endpointConfig,
-    health,
-    checkingBackend,
-    backendReachable,
-    recentRooms,
-    isSoloMode,
-    room,
-    me,
-    token,
-    wsStatus,
-    clockOffsetMs,
-    toasts,
-    floatingReactions,
-    reactionsMuted,
-    setReactionsMuted,
-    pauseRequestNotice,
-    dismissPauseRequest,
-    tiebreakAnimation,
-    lobbyOpen,
-    lobbyCancelable,
-    lobbyInitialTab,
-    lobbyPrefillCode,
-    lobbyPrefillInviteKey,
-    inviteKey,
-    openSwitchRoomModal,
-    closeLobbyModal,
-    viewMode,
-    setViewMode,
-    slideIndex,
-    setSlideIndex,
-    jumpToMovieSlide,
-    followingSpotlight,
-    setFollowingSpotlight,
-    activeReviewMovieId,
-    setActiveReviewMovieId,
-    showToast,
-    updateBackendApiUrl,
-    removeRecentRoom,
-    ensureInviteKey,
-    rotateInviteKey,
-    retryBackendCheck,
-    createRoom,
-    joinRoom,
-    hasSavedRoomSession,
-    reenterSavedRoom,
-    enterSoloMode,
-    hostAuth,
-    hostLeave,
-    updateSettings,
-    toggleWatched,
-    toggleSeenBefore,
-    updateLoki,
-    addCustomMovie,
-    deleteMovie,
-    searchTmdb,
-    openVoting,
-    revealVoting,
-    tiebreakVoting,
-    resetVoting,
-    castVote,
-    removeVote,
-    startWatchSession,
-    setWatchReady,
-    startWatchCountdown,
-    controlWatchPlayback,
-    finishWatchSession,
-    sendPauseRequest,
-    sendReaction,
-    updateSpotlight,
-    upsertReview,
-    deleteReview,
-    fetchPodium,
-    exportBackup,
-    importBackup,
-    streamState,
-    streamSetupOpen,
-    setStreamSetupOpen,
-    isBroadcasting,
-    isWatchingStream,
-    streamViewerStatus,
-    localMediaStream,
-    remoteMediaStream,
-    startScreenShare,
-    switchScreenShare,
-    updateScreenShareQuality,
-    getStreamLiveStats,
-    stopScreenShare,
-    joinScreenShare,
-    leaveScreenShare,
-  };
+  const toastValue = useMemo<ToastContextValue>(() => ({ toasts }), [toasts]);
+  const reactionsValue = useMemo<ReactionsContextValue>(
+    () => ({ floatingReactions, reactionsMuted, setReactionsMuted }),
+    [floatingReactions, reactionsMuted]
+  );
 
-  return <RoomContext.Provider value={value}>{children}</RoomContext.Provider>;
+  const value = useMemo<RoomContextValue>(
+    () => ({
+      bootstrapping,
+      endpointConfig,
+      health,
+      checkingBackend,
+      backendReachable,
+      recentRooms,
+      isSoloMode,
+      room,
+      me,
+      token,
+      wsStatus,
+      clockOffsetMs,
+      reactionsMuted,
+      setReactionsMuted,
+      pauseRequestNotice,
+      dismissPauseRequest,
+      tiebreakAnimation,
+      lobbyOpen,
+      lobbyCancelable,
+      lobbyInitialTab,
+      lobbyPrefillCode,
+      lobbyPrefillInviteKey,
+      inviteKey,
+      openSwitchRoomModal,
+      closeLobbyModal,
+      viewMode,
+      setViewMode,
+      slideIndex,
+      setSlideIndex,
+      jumpToMovieSlide,
+      followingSpotlight,
+      setFollowingSpotlight,
+      activeReviewMovieId,
+      setActiveReviewMovieId,
+      showToast,
+      updateBackendApiUrl,
+      removeRecentRoom,
+      ensureInviteKey,
+      rotateInviteKey,
+      retryBackendCheck,
+      createRoom,
+      joinRoom,
+      hasSavedRoomSession,
+      reenterSavedRoom,
+      enterSoloMode,
+      hostAuth,
+      hostLeave,
+      updateSettings,
+      toggleWatched,
+      toggleSeenBefore,
+      updateLoki,
+      addCustomMovie,
+      deleteMovie,
+      searchTmdb,
+      openVoting,
+      revealVoting,
+      tiebreakVoting,
+      resetVoting,
+      castVote,
+      removeVote,
+      startWatchSession,
+      setWatchReady,
+      startWatchCountdown,
+      controlWatchPlayback,
+      finishWatchSession,
+      sendPauseRequest,
+      sendReaction,
+      updateSpotlight,
+      upsertReview,
+      deleteReview,
+      fetchPodium,
+      exportBackup,
+      importBackup,
+      streamState,
+      streamSetupOpen,
+      setStreamSetupOpen,
+      isBroadcasting,
+      isWatchingStream,
+      streamViewerStatus,
+      localMediaStream,
+      remoteMediaStream,
+      startScreenShare,
+      switchScreenShare,
+      updateScreenShareQuality,
+      getStreamLiveStats,
+      stopScreenShare,
+      joinScreenShare,
+      leaveScreenShare,
+    }),
+    [
+      bootstrapping,
+      endpointConfig,
+      health,
+      checkingBackend,
+      backendReachable,
+      recentRooms,
+      isSoloMode,
+      room,
+      me,
+      token,
+      wsStatus,
+      clockOffsetMs,
+      reactionsMuted,
+      pauseRequestNotice,
+      dismissPauseRequest,
+      tiebreakAnimation,
+      lobbyOpen,
+      lobbyCancelable,
+      lobbyInitialTab,
+      lobbyPrefillCode,
+      lobbyPrefillInviteKey,
+      inviteKey,
+      openSwitchRoomModal,
+      closeLobbyModal,
+      viewMode,
+      slideIndex,
+      jumpToMovieSlide,
+      followingSpotlight,
+      activeReviewMovieId,
+      showToast,
+      updateBackendApiUrl,
+      removeRecentRoom,
+      ensureInviteKey,
+      rotateInviteKey,
+      retryBackendCheck,
+      createRoom,
+      joinRoom,
+      hasSavedRoomSession,
+      reenterSavedRoom,
+      enterSoloMode,
+      hostAuth,
+      hostLeave,
+      updateSettings,
+      toggleWatched,
+      toggleSeenBefore,
+      updateLoki,
+      addCustomMovie,
+      deleteMovie,
+      searchTmdb,
+      openVoting,
+      revealVoting,
+      tiebreakVoting,
+      resetVoting,
+      castVote,
+      removeVote,
+      startWatchSession,
+      setWatchReady,
+      startWatchCountdown,
+      controlWatchPlayback,
+      finishWatchSession,
+      sendPauseRequest,
+      sendReaction,
+      updateSpotlight,
+      upsertReview,
+      deleteReview,
+      fetchPodium,
+      exportBackup,
+      importBackup,
+      streamState,
+      streamSetupOpen,
+      isBroadcasting,
+      isWatchingStream,
+      streamViewerStatus,
+      localMediaStream,
+      remoteMediaStream,
+      startScreenShare,
+      switchScreenShare,
+      updateScreenShareQuality,
+      getStreamLiveStats,
+      stopScreenShare,
+      joinScreenShare,
+      leaveScreenShare,
+    ]
+  );
+
+  return (
+    <RoomContext.Provider value={value}>
+      <ReactionsContext.Provider value={reactionsValue}>
+        <ToastContext.Provider value={toastValue}>{children}</ToastContext.Provider>
+      </ReactionsContext.Provider>
+    </RoomContext.Provider>
+  );
 }

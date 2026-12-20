@@ -1,7 +1,7 @@
-import { useRoom } from '../../store/RoomContext';
+import { useToasts } from '../../store/RoomContext';
 
 export function ToastStack() {
-  const { toasts } = useRoom();
+  const { toasts } = useToasts();
 
   return (
     <div
@@ -13,21 +13,21 @@ export function ToastStack() {
       {toasts.map((toast) => {
         const toneClasses =
           toast.tone === 'error'
-            ? 'border-red-500/50 text-red-200'
+            ? 'border-red-500/60 text-red-100'
             : toast.tone === 'warning'
-              ? 'border-amber-400/50 text-amber-200'
-              : 'border-emerald-500/45 text-emerald-200';
+              ? 'border-sky-400/50 text-sky-100'
+              : 'border-rose-500/50 text-rose-100';
         const dotClass =
           toast.tone === 'error'
             ? 'bg-red-400'
             : toast.tone === 'warning'
-              ? 'bg-amber-400'
-              : 'bg-doom-400';
+              ? 'bg-sky-300'
+              : 'bg-crimson-400';
 
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl bg-obsidian-800/95 backdrop-blur-md border ${toneClasses} text-xs sm:text-sm font-medium shadow-2xl`}
+            className={`pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl bg-obsidian-800/95 backdrop-blur-sm border ${toneClasses} text-xs sm:text-sm font-medium shadow-2xl`}
           >
             <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
             <span className="break-words">{toast.message}</span>

@@ -62,7 +62,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && onClose) {
           onClose();
@@ -74,9 +74,9 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`w-full ${maxWidthClass} max-w-full rounded-2xl glass-panel border border-emerald-500/35 p-5 sm:p-6 shadow-2xl relative my-auto max-h-[92vh] overflow-y-auto`}
+        className={`w-full ${maxWidthClass} max-w-full rounded-2xl glass-panel border border-rose-500/35 p-5 sm:p-6 shadow-2xl relative my-auto max-h-[92vh] overflow-y-auto`}
       >
-        <div className="absolute top-0 left-0 right-0 h-1 rounded-t-2xl bg-gradient-to-r from-transparent via-doom-400 to-transparent" />
+        <div className="absolute top-0 left-0 right-0 h-1 rounded-t-2xl bg-gradient-to-r from-transparent via-crimson-400 to-transparent" />
         {(title || (onClose && !hideCloseButton)) && (
           <div className="flex items-center justify-between gap-3 mb-4">
             {title ? (

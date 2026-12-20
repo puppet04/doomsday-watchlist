@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   computeAverageRating,
   formatDuration,
@@ -8,7 +9,7 @@ import { Check, Eye, MessageSquare, Play, Star, Trash2, Vote } from 'lucide-reac
 import { MoviePoster } from '../../components/posters/MoviePoster';
 import { useRoom } from '../../store/RoomContext';
 
-export function MovieCard({ movie }: { movie: MovieItem }) {
+export const MovieCard = memo(function MovieCard({ movie }: { movie: MovieItem }) {
   const {
     room,
     me,
@@ -52,7 +53,7 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
   return (
     <article
       data-testid={`movie-card-${movie.id}`}
-      className="card-doom rounded-2xl glass-panel border border-slate-800/90 p-3.5 flex flex-col gap-3"
+      className="card-doom movie-card-cv rounded-2xl glass-panel border border-zinc-800/90 p-3.5 flex flex-col gap-3"
     >
       <MoviePoster
         movie={movie}
@@ -72,35 +73,35 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
               onClick={() => void deleteMovie(movie.id)}
               title="Remover filme bônus"
               aria-label={`Remover ${movie.title}`}
-              className="p-1 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer shrink-0"
+              className="p-1 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-          <span className="font-semibold text-emerald-300">{duration}</span>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+          <span className="font-semibold text-rose-300">{duration}</span>
           <span>•</span>
           <span>{movie.year}</span>
           {rating.count > 0 && (
             <>
               <span>•</span>
-              <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
-                <Star className="w-3 h-3 fill-amber-300" />
+              <span className="inline-flex items-center gap-1 text-yellow-300 font-bold">
+                <Star className="w-3 h-3 fill-yellow-300" />
                 {rating.average} ({rating.count})
               </span>
             </>
           )}
           {tally && tally.count > 0 && (
-            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/35 text-rose-200 font-bold">
               {tally.count} {tally.count === 1 ? 'voto' : 'votos'}
             </span>
           )}
         </div>
 
         {movie.description && (
-          <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed break-words">
+          <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed break-words">
             {movie.description}
           </p>
         )}
@@ -113,7 +114,7 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer ${
               iSawBefore
                 ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
-                : 'bg-obsidian-950/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                : 'bg-obsidian-950/70 border-zinc-800 text-zinc-400 hover:text-zinc-200'
             }`}
           >
             <Eye className="w-3 h-3" />
@@ -125,7 +126,7 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
               type="button"
               onClick={() => void startWatchSession(movie.id)}
               title="Iniciar sessão Assistindo Agora"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-obsidian-950 hover:bg-emerald-500/20 border border-slate-700 hover:border-emerald-500/40 text-[11px] font-semibold text-emerald-300 transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-obsidian-950 hover:bg-rose-500/20 border border-zinc-700 hover:border-rose-500/45 text-[11px] font-semibold text-rose-200 transition cursor-pointer"
             >
               <Play className="w-3 h-3" />
               Assistir
@@ -135,7 +136,7 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
       </div>
 
       {/* Primary Action Buttons */}
-      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800/80">
+      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-zinc-800/80">
         <button
           type="button"
           data-testid={`watched-btn-${movie.id}`}
@@ -143,8 +144,8 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
           onClick={() => void toggleWatched(movie.id, !isWatched)}
           className={`inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
             isWatched
-              ? 'bg-emerald-500/20 border border-doom-400/50 text-doom-400'
-              : 'bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-200'
+              ? 'bg-rose-500/20 border border-crimson-400/55 text-rose-100'
+              : 'bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-200'
           }`}
         >
           <Check className="w-3.5 h-3.5" />
@@ -155,9 +156,9 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
           type="button"
           data-testid={`review-btn-${movie.id}`}
           onClick={() => setActiveReviewMovieId(movie.id)}
-          className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer"
+          className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-200 text-xs font-semibold transition cursor-pointer"
         >
-          <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+          <MessageSquare className="w-3.5 h-3.5 text-yellow-300" />
           Avaliar {reviews.length > 0 ? `(${reviews.length})` : ''}
         </button>
       </div>
@@ -169,8 +170,8 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
           onClick={() => void (myVote ? removeVote() : castVote(movie.id))}
           className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
             myVote
-              ? 'bg-amber-400 text-obsidian-950'
-              : 'bg-emerald-500/15 hover:bg-emerald-500 hover:text-obsidian-950 border border-emerald-500/40 text-emerald-300'
+              ? 'bg-slate-200 text-obsidian-950'
+              : 'bg-rose-600/20 hover:bg-rose-600 hover:text-white border border-rose-500/45 text-rose-200'
           }`}
         >
           <Vote className="w-3.5 h-3.5" />
@@ -179,4 +180,4 @@ export function MovieCard({ movie }: { movie: MovieItem }) {
       )}
     </article>
   );
-}
+});

@@ -53,7 +53,7 @@ export function createInitialSoloSnapshot(nickname = 'Modo Solo'): RoomSnapshot 
     createdAt: now,
     updatedAt: now,
     settings: {
-      title: 'Maratona Vingadores: Doomsday (Modo Solo)',
+      title: 'Maratona Vingadores: Secret Wars (Modo Solo)',
       lockProgress: false,
       blindVoting: false,
       targetDate: DEFAULT_TARGET_DATE,
@@ -86,7 +86,7 @@ export function createInitialSoloSnapshot(nickname = 'Modo Solo'): RoomSnapshot 
       {
         id: SOLO_USER_ID,
         nickname,
-        avatarColor: '#00e676',
+        avatarColor: '#e11d48',
         isHost: true,
         online: true,
         lastSeenAt: now,
@@ -135,7 +135,7 @@ export function getSoloMe(room: RoomSnapshot): Participant {
     room.participants[0] ?? {
       id: SOLO_USER_ID,
       nickname: 'Modo Solo',
-      avatarColor: '#00e676',
+      avatarColor: '#e11d48',
       isHost: true,
       online: true,
       lastSeenAt: Date.now(),
@@ -184,7 +184,7 @@ export function addSoloCustomMovie(room: RoomSnapshot, input: CustomMovieInput):
     universe: input.universe,
     description: input.description ?? '',
     posterUrl: input.posterUrl ?? null,
-    palette: { from: '#064e3b', via: '#0f172a', to: '#050706', accent: '#00e676' },
+    palette: { from: '#4c0519', via: '#160e11', to: '#070506', accent: '#e11d48' },
     icon: input.icon ?? 'custom',
   };
   return {

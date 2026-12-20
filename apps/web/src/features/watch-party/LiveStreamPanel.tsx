@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { REACTION_EMOJIS, STREAM_MAX_VIEWERS, type StreamQuality } from '@doomsday/shared';
-import { useRoom } from '../../store/RoomContext';
+import { useReactions, useRoom } from '../../store/RoomContext';
 import type { StreamLiveStats } from './webrtcStreamManager';
 
 function formatQualityLabel(q: StreamQuality): string {
@@ -64,12 +64,11 @@ export function LiveStreamPanel() {
     stopScreenShare,
     joinScreenShare,
     leaveScreenShare,
-    floatingReactions,
-    reactionsMuted,
     sendReaction,
     sendPauseRequest,
     showToast,
   } = useRoom();
+  const { floatingReactions, reactionsMuted } = useReactions();
 
   const [qualityChoice, setQualityChoice] = useState<StreamQuality>('1080p30');
   const [includeAudio, setIncludeAudio] = useState(true);
@@ -248,14 +247,14 @@ export function LiveStreamPanel() {
   return (
     <section
       aria-label="Transmissão ao Vivo da Sala"
-      className="mb-5 rounded-2xl glass-panel border border-emerald-500/35 p-4 sm:p-5 shadow-2xl space-y-3"
+      className="mb-5 rounded-2xl glass-panel border border-rose-500/40 p-4 sm:p-5 shadow-2xl space-y-3"
     >
       {/* Host pre-broadcast setup */}
       {me?.isHost && streamSetupOpen && !isBroadcasting && !anotherHostStreaming && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-300 shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/45 flex items-center justify-center text-rose-200 shrink-0">
                 <MonitorPlay className="w-4 h-4" />
               </div>
               <div>
@@ -271,7 +270,7 @@ export function LiveStreamPanel() {
               type="button"
               onClick={() => setStreamSetupOpen(false)}
               aria-label="Fechar configuração de transmissão"
-              className="p-2 rounded-xl bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white transition cursor-pointer"
+              className="p-2 rounded-xl bg-obsidian-950 hover:bg-obsidian-700 border border-slate-700 text-slate-400 hover:text-white transition cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -286,7 +285,7 @@ export function LiveStreamPanel() {
               onClick={() => setQualityChoice('720p30')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 qualityChoice === '720p30'
-                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                  ? 'bg-rose-500/20 border-crimson-400 text-rose-100'
                   : 'bg-obsidian-950 border-slate-700 text-slate-300 hover:text-white'
               }`}
             >
@@ -297,7 +296,7 @@ export function LiveStreamPanel() {
               onClick={() => setQualityChoice('1080p30')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 qualityChoice === '1080p30'
-                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                  ? 'bg-rose-500/20 border-crimson-400 text-rose-100'
                   : 'bg-obsidian-950 border-slate-700 text-slate-300 hover:text-white'
               }`}
             >
@@ -308,7 +307,7 @@ export function LiveStreamPanel() {
               onClick={() => setQualityChoice('1080p60')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 qualityChoice === '1080p60'
-                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                  ? 'bg-rose-500/20 border-crimson-400 text-rose-100'
                   : 'bg-obsidian-950 border-slate-700 text-slate-300 hover:text-white'
               }`}
             >
@@ -321,7 +320,7 @@ export function LiveStreamPanel() {
               type="checkbox"
               checked={includeAudio}
               onChange={(e) => setIncludeAudio(e.target.checked)}
-              className="mt-0.5 accent-emerald-500"
+              className="mt-0.5 accent-rose-500"
             />
             <span>
               <strong>Capturar áudio da guia</strong>{' '}
@@ -331,9 +330,9 @@ export function LiveStreamPanel() {
             </span>
           </label>
 
-          <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-3 text-xs text-amber-100 space-y-1.5">
+          <div className="rounded-xl bg-sky-500/10 border border-sky-400/35 px-3.5 py-3 text-xs text-sky-100 space-y-1.5">
             <div className="flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <AlertTriangle className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <p>
                   <strong>Modo gratuito P2P (máx. {STREAM_MAX_VIEWERS} espectadores):</strong> o vídeo vai direto do navegador do Host para cada amigo — sem passar por servidor de mídia. Acima de ~6 pessoas (ou em redes 4G/CGNAT muito restritas), a imagem pode travar ou não conectar.
@@ -341,7 +340,7 @@ export function LiveStreamPanel() {
                 <p>
                   <strong>Evitando tela preta (Disney+ / Prime / streamings):</strong> navegadores bloqueiam captura de vídeo com proteção DRM quando a aceleração gráfica está ativa. Antes de transmitir: desative <em>&ldquo;Usar aceleração gráfica quando disponível&rdquo;</em> nas configurações do Chrome/Edge e reinicie (ou abra o filme no Firefox), e marque <strong>&ldquo;Compartilhar áudio da guia&rdquo;</strong> ao escolher a janela.
                 </p>
-                <p className="text-emerald-200/90">
+                <p className="text-rose-200/90">
                   <strong>Dica sem bordas (Chrome):</strong> o Chrome sempre mostra a barra &ldquo;Compartilhando esta guia&rdquo; na guia do filme. Para assistir sem essa barra e sem bordas laterais, dê tela cheia no player do filme, volte para esta aba e clique em <strong>Assistir em Tela Cheia</strong> (o som continua normal da guia do filme e você ainda vê as reações dos amigos!).
                 </p>
               </div>
@@ -353,7 +352,7 @@ export function LiveStreamPanel() {
               type="button"
               disabled={starting}
               onClick={() => void handleStart()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-doom-400 disabled:opacity-50 text-obsidian-950 text-xs font-bold uppercase tracking-wider transition cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-crimson-400 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider transition cursor-pointer"
             >
               <ScreenShare className="w-4 h-4" />
               {starting ? 'Abrindo seletor...' : 'Iniciar Transmissão de Tela'}
@@ -361,7 +360,7 @@ export function LiveStreamPanel() {
             <button
               type="button"
               onClick={() => setStreamSetupOpen(false)}
-              className="px-3.5 py-2.5 rounded-xl bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+              className="px-3.5 py-2.5 rounded-xl bg-obsidian-950 hover:bg-obsidian-700 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
             >
               Cancelar
             </button>
@@ -390,7 +389,7 @@ export function LiveStreamPanel() {
                     onClick={() => void handleQualityChange(q)}
                     className={`px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                       activeQuality === q
-                        ? 'bg-emerald-500 text-obsidian-950'
+                        ? 'bg-rose-600 text-white'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -399,22 +398,22 @@ export function LiveStreamPanel() {
                 ))}
               </div>
               {hostStatsText && (
-                <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-emerald-500/35 text-[11px] font-mono text-emerald-300">
+                <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-rose-500/40 text-[11px] font-mono text-rose-200">
                   {hostStatsText}
                 </span>
               )}
               <span
                 className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
                   streamState?.hasAudio
-                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                    : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                    : 'bg-sky-500/15 border-sky-400/40 text-sky-100'
                 }`}
               >
                 {streamState?.hasAudio
                   ? 'Áudio ativo'
                   : 'Sem áudio — compartilhe uma guia com áudio'}
               </span>
-              <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[11px] font-semibold text-emerald-300">
+              <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[11px] font-semibold text-rose-200">
                 {viewerCount} / {maxViewers} assistindo
               </span>
             </div>
@@ -424,7 +423,7 @@ export function LiveStreamPanel() {
                 type="button"
                 disabled={starting}
                 onClick={() => void handleSwitch()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Trocar Tela
@@ -432,7 +431,7 @@ export function LiveStreamPanel() {
               <button
                 type="button"
                 onClick={() => setShowHostPreview((v) => !v)}
-                className="px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
               >
                 {showHostPreview ? 'Ocultar Prévia' : 'Mostrar Prévia'}
               </button>
@@ -441,7 +440,7 @@ export function LiveStreamPanel() {
                   <button
                     type="button"
                     onClick={() => setPreviewExpanded((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-slate-700 text-rose-200 text-xs font-semibold transition cursor-pointer"
                   >
                     {previewExpanded ? (
                       <Minimize2 className="w-3.5 h-3.5" />
@@ -453,7 +452,7 @@ export function LiveStreamPanel() {
                   <button
                     type="button"
                     onClick={() => void toggleHostFullscreen()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-doom-400 text-obsidian-950 text-xs font-bold transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-crimson-400 text-white text-xs font-bold transition cursor-pointer"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
                     Assistir em Tela Cheia
@@ -463,7 +462,7 @@ export function LiveStreamPanel() {
               <button
                 type="button"
                 onClick={() => setShowHostHelp((v) => !v)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-amber-400/40 text-amber-200 text-xs font-semibold transition cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-600 text-zinc-200 text-xs font-semibold transition cursor-pointer"
               >
                 <HelpCircle className="w-3.5 h-3.5" />
                 Tela Preta?
@@ -480,14 +479,14 @@ export function LiveStreamPanel() {
           </div>
 
           {showHostHelp && (
-            <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-2.5 text-xs text-amber-100 space-y-1">
+            <div className="rounded-xl bg-sky-500/10 border border-sky-400/35 px-3.5 py-2.5 text-xs text-sky-100 space-y-1">
               <p>
                 <strong>Prévia ficou preta?</strong> É o bloqueio DRM do streaming. Desative{' '}
                 <em>&ldquo;Usar aceleração gráfica quando disponível&rdquo;</em> nas configurações do
                 Chrome/Edge e reinicie o navegador (ou use o Firefox), e lembre de marcar{' '}
                 <strong>&ldquo;Compartilhar áudio da guia&rdquo;</strong>.
               </p>
-              <p className="text-amber-200/80">
+              <p className="text-sky-200/85">
                 <strong>Vendo barras marrons do Chrome?</strong> Dê tela cheia no player do filme na outra guia, volte para esta aba e clique em <strong>Assistir em Tela Cheia</strong> para preencher o monitor inteiro sem bordas.
               </p>
             </div>
@@ -502,7 +501,7 @@ export function LiveStreamPanel() {
                     ? 'relative w-screen h-screen bg-black flex items-center justify-center overflow-hidden'
                     : `relative rounded-xl overflow-hidden bg-black border transition-all ${
                         previewExpanded
-                          ? 'border-emerald-500/40 w-full'
+                          ? 'border-rose-500/45 w-full'
                           : 'border-slate-800 w-full max-w-5xl mx-auto'
                       }`
                 }
@@ -535,7 +534,7 @@ export function LiveStreamPanel() {
                         className="absolute bottom-0 reaction-float flex flex-col items-center"
                       >
                         <span className="text-4xl drop-shadow-lg">{item.emoji}</span>
-                        <span className="px-2 py-0.5 rounded-full bg-black/75 text-[10px] text-emerald-200 font-semibold whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-black/75 text-[10px] text-rose-100 font-semibold whitespace-nowrap">
                           {item.byName}
                         </span>
                       </div>
@@ -550,11 +549,11 @@ export function LiveStreamPanel() {
                         <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
                         AO VIVO
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-semibold text-emerald-300">
+                      <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-semibold text-rose-200">
                         {viewerCount}/{maxViewers} assistindo
                       </span>
                       {hostStatsText && (
-                        <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-mono text-emerald-300">
+                        <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-mono text-rose-200">
                           {hostStatsText}
                         </span>
                       )}
@@ -567,7 +566,7 @@ export function LiveStreamPanel() {
                           type="button"
                           onClick={() => sendReaction(emoji)}
                           aria-label={`Reagir ${emoji}`}
-                          className="w-7 h-7 rounded-lg bg-obsidian-950/90 hover:bg-emerald-500/20 border border-slate-700 text-sm flex items-center justify-center transition active:scale-95 cursor-pointer"
+                          className="w-7 h-7 rounded-lg bg-obsidian-950/90 hover:bg-rose-500/20 border border-slate-700 text-sm flex items-center justify-center transition active:scale-95 cursor-pointer"
                         >
                           {emoji}
                         </button>
@@ -575,7 +574,7 @@ export function LiveStreamPanel() {
                       <button
                         type="button"
                         onClick={() => void toggleHostFullscreen()}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 text-xs font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600/30 hover:bg-rose-600/45 border border-crimson-400/55 text-rose-100 text-xs font-semibold cursor-pointer"
                       >
                         <Minimize2 className="w-3.5 h-3.5" />
                         Sair da Tela Cheia
@@ -606,7 +605,7 @@ export function LiveStreamPanel() {
                   <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[10px] font-semibold text-slate-300">
                     {formatQualityLabel(streamState.quality)}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[10px] font-semibold text-emerald-300">
+                  <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[10px] font-semibold text-rose-200">
                     {viewerCount}/{maxViewers} assistindo
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[10px] font-semibold text-slate-300">
@@ -625,7 +624,7 @@ export function LiveStreamPanel() {
                 type="button"
                 disabled={streamIsFull}
                 onClick={joinScreenShare}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-doom-400 disabled:opacity-50 disabled:cursor-not-allowed text-obsidian-950 text-xs font-bold uppercase tracking-wider transition cursor-pointer shrink-0"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-crimson-400 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider transition cursor-pointer shrink-0"
               >
                 <MonitorPlay className="w-4 h-4" />
                 {streamIsFull
@@ -640,7 +639,7 @@ export function LiveStreamPanel() {
                 className={
                   isFullscreen
                     ? 'relative w-screen h-screen bg-black flex items-center justify-center overflow-hidden'
-                    : 'relative rounded-2xl overflow-hidden bg-black border border-emerald-500/40'
+                    : 'relative rounded-2xl overflow-hidden bg-black border border-rose-500/45'
                 }
               >
                 <video
@@ -670,7 +669,7 @@ export function LiveStreamPanel() {
                         className="absolute bottom-0 reaction-float flex flex-col items-center"
                       >
                         <span className="text-4xl drop-shadow-lg">{item.emoji}</span>
-                        <span className="px-2 py-0.5 rounded-full bg-black/75 text-[10px] text-emerald-200 font-semibold whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-black/75 text-[10px] text-rose-100 font-semibold whitespace-nowrap">
                           {item.byName}
                         </span>
                       </div>
@@ -705,10 +704,10 @@ export function LiveStreamPanel() {
                           if (next > 0 && muted) setMuted(false);
                         }}
                         aria-label="Volume em tela cheia"
-                        className="w-24 accent-emerald-500 cursor-pointer"
+                        className="w-24 accent-rose-500 cursor-pointer"
                       />
                       {viewerStatsText && (
-                        <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-mono text-emerald-300">
+                        <span className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[11px] font-mono text-rose-200">
                           {viewerStatsText}
                         </span>
                       )}
@@ -721,7 +720,7 @@ export function LiveStreamPanel() {
                           type="button"
                           onClick={() => sendReaction(emoji)}
                           aria-label={`Reagir ${emoji}`}
-                          className="w-7 h-7 rounded-lg bg-obsidian-950/90 hover:bg-emerald-500/20 border border-slate-700 text-sm flex items-center justify-center transition active:scale-95 cursor-pointer"
+                          className="w-7 h-7 rounded-lg bg-obsidian-950/90 hover:bg-rose-500/20 border border-slate-700 text-sm flex items-center justify-center transition active:scale-95 cursor-pointer"
                         >
                           {emoji}
                         </button>
@@ -729,7 +728,7 @@ export function LiveStreamPanel() {
                       <button
                         type="button"
                         onClick={() => void toggleFullscreen()}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 text-xs font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600/30 hover:bg-rose-600/45 border border-crimson-400/55 text-rose-100 text-xs font-semibold cursor-pointer"
                       >
                         <Minimize2 className="w-3.5 h-3.5" />
                         Sair da Tela Cheia
@@ -740,7 +739,7 @@ export function LiveStreamPanel() {
 
                 {streamViewerStatus === 'connecting' && (
                   <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2 p-4 text-center">
-                    <div className="w-7 h-7 rounded-full border-2 border-doom-400 border-t-transparent animate-spin" />
+                    <div className="w-7 h-7 rounded-full border-2 border-crimson-400 border-t-transparent animate-spin" />
                     <p className="text-xs font-semibold text-slate-200">
                       Conectando ao vídeo do Host (P2P)...
                     </p>
@@ -760,7 +759,7 @@ export function LiveStreamPanel() {
                       <button
                         type="button"
                         onClick={joinScreenShare}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-doom-400 text-obsidian-950 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-crimson-400 text-white text-xs font-bold uppercase tracking-wider cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         Reconectar
@@ -781,7 +780,7 @@ export function LiveStreamPanel() {
                     <button
                       type="button"
                       onClick={handleEnableBlockedAudio}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-doom-400 text-obsidian-950 text-xs font-bold uppercase tracking-wider shadow-lg cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-crimson-400 text-white text-xs font-bold uppercase tracking-wider shadow-lg cursor-pointer"
                     >
                       <Volume2 className="w-4 h-4" />
                       Ativar Áudio da Transmissão
@@ -796,7 +795,7 @@ export function LiveStreamPanel() {
                     <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
                     AO VIVO
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[11px] font-mono text-emerald-300">
+                  <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[11px] font-mono text-rose-200">
                     {viewerStatsText ?? formatQualityLabel(streamState.quality)}
                   </span>
                   <span className="text-xs text-slate-300 font-semibold">
@@ -827,7 +826,7 @@ export function LiveStreamPanel() {
                       if (next > 0 && muted) setMuted(false);
                     }}
                     aria-label="Volume da transmissão"
-                    className="w-20 sm:w-24 accent-emerald-500 cursor-pointer"
+                    className="w-20 sm:w-24 accent-rose-500 cursor-pointer"
                   />
                 </div>
 
@@ -838,7 +837,7 @@ export function LiveStreamPanel() {
                       type="button"
                       onClick={() => sendReaction(emoji)}
                       aria-label={`Reagir ${emoji}`}
-                      className="w-7 h-7 rounded-lg bg-obsidian-950 hover:bg-emerald-500/20 border border-slate-700 text-sm flex items-center justify-center transition active:scale-95 cursor-pointer"
+                      className="w-7 h-7 rounded-lg bg-obsidian-950 hover:bg-rose-500/20 border border-slate-700 text-sm flex items-center justify-center transition active:scale-95 cursor-pointer"
                     >
                       {emoji}
                     </button>
@@ -848,7 +847,7 @@ export function LiveStreamPanel() {
                     <button
                       type="button"
                       onClick={() => sendPauseRequest('')}
-                      className="px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-amber-400/40 text-amber-300 text-xs font-semibold cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-600 text-zinc-200 text-xs font-semibold cursor-pointer"
                     >
                       Pedir Pausa ⏸
                     </button>
@@ -860,8 +859,8 @@ export function LiveStreamPanel() {
                       onClick={() => setCinemaMode((v) => !v)}
                       className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
                         cinemaMode
-                          ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300'
-                          : 'bg-obsidian-950 hover:bg-slate-800 border-slate-700 text-slate-300'
+                          ? 'bg-rose-500/20 border-crimson-400 text-rose-100'
+                          : 'bg-obsidian-950 hover:bg-obsidian-700 border-slate-700 text-slate-300'
                       }`}
                     >
                       <Tv className="w-3.5 h-3.5" />
@@ -872,7 +871,7 @@ export function LiveStreamPanel() {
                   <button
                     type="button"
                     onClick={() => void toggleFullscreen()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600/25 hover:bg-rose-600/40 border border-crimson-400/50 text-rose-100 text-xs font-semibold cursor-pointer"
                   >
                     {isFullscreen ? (
                       <Minimize2 className="w-3.5 h-3.5" />

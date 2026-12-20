@@ -614,7 +614,7 @@ export class RoomRepository {
     const pinHash = hashHostPin(input.hostPin);
     const avatarColor = input.avatarColor ?? randomAvatarColor();
     const targetDate = input.targetDate ?? DEFAULT_TARGET_DATE;
-    const roomTitle = 'Maratona Vingadores: Doomsday';
+    const roomTitle = 'Maratona Vingadores: Secret Wars';
     const inviteKey = input.requireInviteKey ? generateInviteKey() : null;
 
     return this.db.transaction(async (tx) => {
@@ -634,7 +634,7 @@ export class RoomRepository {
           }
         }
         if (!roomCode) {
-          roomCode = `DOOM-${crypto.randomInt(1000, 9999)}`;
+          roomCode = `SW-${crypto.randomInt(1000, 9999)}`;
         }
       }
 

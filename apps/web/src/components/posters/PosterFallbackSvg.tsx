@@ -1,7 +1,8 @@
+import { memo } from 'react';
 import type { MovieItem, PosterIcon } from '@doomsday/shared';
 
 function PosterIconGraphic({ icon, accent }: { icon: PosterIcon | string; accent: string }) {
-  const s = accent || '#10b981';
+  const s = accent || '#e11d48';
 
   switch (icon) {
     case 'xmen':
@@ -23,12 +24,12 @@ function PosterIconGraphic({ icon, accent }: { icon: PosterIcon | string; accent
       return (
         <svg viewBox="0 0 100 100" className="w-24 h-24 drop-shadow-lg" aria-hidden="true">
           <polygon points="50,10 82,35 70,84 30,84 18,35" fill="none" stroke={s} strokeWidth="4" />
-          <circle cx="50" cy="46" r="8" fill="#f59e0b" />
-          <circle cx="33" cy="36" r="5" fill="#3b82f6" />
-          <circle cx="67" cy="36" r="5" fill="#ef4444" />
+          <circle cx="50" cy="46" r="8" fill="#fde047" />
+          <circle cx="33" cy="36" r="5" fill="#38bdf8" />
+          <circle cx="67" cy="36" r="5" fill="#e11d48" />
           <circle cx="36" cy="64" r="5" fill="#a855f7" />
-          <circle cx="64" cy="64" r="5" fill="#10b981" />
-          <circle cx="50" cy="24" r="5" fill="#f97316" />
+          <circle cx="64" cy="64" r="5" fill="#2dd4bf" />
+          <circle cx="50" cy="24" r="5" fill="#fb7185" />
         </svg>
       );
     case 'avengers':
@@ -147,7 +148,11 @@ function PosterIconGraphic({ icon, accent }: { icon: PosterIcon | string; accent
   }
 }
 
-export function PosterFallbackSvg({ movie }: { movie: MovieItem }) {
+export const PosterFallbackSvg = memo(function PosterFallbackSvg({
+  movie,
+}: {
+  movie: MovieItem;
+}) {
   const { from, via, to, accent } = movie.palette;
   return (
     <div
@@ -166,7 +171,7 @@ export function PosterFallbackSvg({ movie }: { movie: MovieItem }) {
         <PosterIconGraphic icon={movie.icon} accent={accent} />
       </div>
       <div className="relative z-10 text-center space-y-0.5 pb-1">
-        <div className="text-[10px] font-bold uppercase tracking-[0.25em] text-slate-300/80">
+        <div className="text-[10px] font-bold uppercase tracking-[0.25em] text-zinc-300/80">
           {movie.year}
         </div>
         <div className="font-display text-base sm:text-lg font-bold uppercase tracking-wide text-white leading-tight drop-shadow">
@@ -175,4 +180,4 @@ export function PosterFallbackSvg({ movie }: { movie: MovieItem }) {
       </div>
     </div>
   );
-}
+});

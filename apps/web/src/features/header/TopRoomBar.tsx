@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { Activity, Copy, Shield, Trophy } from 'lucide-react';
 import { useRoom } from '../../store/RoomContext';
 import { AvatarBadge } from '../../components/ui/AvatarBadge';
-import { HostAuthModal } from './HostAuthModal';
 
-export function TopRoomBar({
+const HostAuthModal = lazy(() =>
+  import('./HostAuthModal').then((m) => ({ default: m.HostAuthModal }))
+);
+
+export const TopRoomBar = memo(function TopRoomBar({
   onOpenPodium,
   onToggleFeed,
   hostPanelExpanded,
@@ -26,15 +29,19 @@ export function TopRoomBar({
   } = useRoom();
   const [hostAuthOpen, setHostAuthOpen] = useState(false);
 
+  const sortedParticipants = useMemo(() => {
+    if (!room) return [];
+    return [...room.participants].sort((a, b) => {
+      const aOn = a.online !== false ? 1 : 0;
+      const bOn = b.online !== false ? 1 : 0;
+      if (bOn !== aOn) return bOn - aOn;
+      if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
+      return a.nickname.localeCompare(b.nickname);
+    });
+  }, [room]);
+
   if (!room) return null;
 
-  const sortedParticipants = [...room.participants].sort((a, b) => {
-    const aOn = a.online !== false ? 1 : 0;
-    const bOn = b.online !== false ? 1 : 0;
-    if (bOn !== aOn) return bOn - aOn;
-    if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
-    return a.nickname.localeCompare(b.nickname);
-  });
   const visibleParticipants = sortedParticipants.slice(0, 6);
   const overflowCount = Math.max(0, sortedParticipants.length - visibleParticipants.length);
 
@@ -56,27 +63,33 @@ export function TopRoomBar({
   };
 
   const dotClass = isSoloMode
-    ? 'bg-amber-400'
+    ? 'bg-sky-400'
     : wsStatus === 'connected'
-      ? 'bg-doom-400 animate-pulse'
-      : 'bg-amber-400 animate-pulse';
+      ? 'bg-crimson-400 animate-pulse'
+      : 'bg-zinc-400 animate-pulse';
 
   return (
     <>
-      <header className="flex flex-wrap items-center justify-between gap-3 mb-4 px-3.5 sm:px-4 py-3 rounded-2xl glass-panel border border-emerald-500/20">
+      <header className="flex flex-wrap items-center justify-between gap-3 mb-4 px-3.5 sm:px-4 py-3 rounded-2xl glass-panel border border-rose-500/25">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2">
             <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`} />
-            <span className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
+            <span className="text-xs uppercase tracking-wider text-zinc-400 font-semibold">
               Sala:
             </span>
-            <span className="font-display text-sm sm:text-base font-bold tracking-widest text-emerald-300 bg-obsidian-950 px-2.5 py-0.5 rounded-lg border border-emerald-500/30">
+            <span className="font-display text-sm sm:text-base font-bold tracking-widest text-rose-200 bg-obsidian-950 px-2.5 py-0.5 rounded-lg border border-rose-500/35">
               {room.code}
             </span>
           </div>
 
+          {!isSoloMode && wsStatus === 'reconnecting' && (
+            <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-400/40 text-rose-200 text-[11px] font-semibold animate-pulse">
+              Reconectando...
+            </span>
+          )}
+
           {isSoloMode && (
-            <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-semibold">
+            <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/35 text-sky-200 text-[11px] font-semibold">
               Modo Solo / Demo
             </span>
           )}
@@ -85,7 +98,7 @@ export function TopRoomBar({
             <button
               type="button"
               onClick={() => void handleCopyInvite()}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 text-xs font-semibold transition cursor-pointer"
             >
               <Copy className="w-3.5 h-3.5" />
               Copiar Convite
@@ -95,7 +108,7 @@ export function TopRoomBar({
           <button
             type="button"
             onClick={openSwitchRoomModal}
-            className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+            className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-200 text-xs font-semibold transition cursor-pointer"
           >
             Trocar Sala
           </button>
@@ -107,7 +120,7 @@ export function TopRoomBar({
               <AvatarBadge key={p.id} participant={p} isMe={p.id === me?.id} />
             ))}
             {overflowCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-slate-700 text-[11px] font-bold text-slate-300">
+              <span className="px-2 py-0.5 rounded-full bg-obsidian-950 border border-zinc-700 text-[11px] font-bold text-zinc-300">
                 +{overflowCount}
               </span>
             )}
@@ -116,7 +129,7 @@ export function TopRoomBar({
           <button
             type="button"
             onClick={onOpenPodium}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-amber-400/35 text-amber-300 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-600/80 text-yellow-300 text-xs font-semibold transition cursor-pointer"
           >
             <Trophy className="w-3.5 h-3.5" />
             Pódio
@@ -125,7 +138,7 @@ export function TopRoomBar({
           <button
             type="button"
             onClick={onToggleFeed}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-200 text-xs font-semibold transition cursor-pointer"
           >
             <Activity className="w-3.5 h-3.5" />
             Feed da Sala
@@ -140,8 +153,8 @@ export function TopRoomBar({
               }
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                 me?.isHost
-                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border border-doom-400/50 text-doom-400'
-                  : 'bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300'
+                  ? 'bg-rose-500/20 hover:bg-rose-500/30 border border-crimson-400/55 text-rose-100'
+                  : 'bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-200'
               }`}
             >
               <Shield className="w-3.5 h-3.5" />
@@ -151,7 +164,11 @@ export function TopRoomBar({
         </div>
       </header>
 
-      <HostAuthModal open={hostAuthOpen} onClose={() => setHostAuthOpen(false)} />
+      {hostAuthOpen && (
+        <Suspense fallback={null}>
+          <HostAuthModal open={hostAuthOpen} onClose={() => setHostAuthOpen(false)} />
+        </Suspense>
+      )}
     </>
   );
-}
+});

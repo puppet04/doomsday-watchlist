@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -15,7 +15,16 @@ import {
 } from 'lucide-react';
 import { DEFAULT_TARGET_DATE } from '@doomsday/shared';
 import { useRoom } from '../../store/RoomContext';
-import { CustomMovieModal } from './CustomMovieModal';
+
+const CustomMovieModal = lazy(() =>
+  import('./CustomMovieModal').then((m) => ({ default: m.CustomMovieModal }))
+);
+
+function getDefaultDateParts(): { date: string; time: string } {
+  const direct = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(DEFAULT_TARGET_DATE);
+  if (direct) return { date: direct[1]!, time: direct[2]! };
+  return { date: '2027-12-17', time: '00:00' };
+}
 
 function parseBrasiliaDateTime(iso: string): { date: string; time: string } {
   const trimmed = (iso || '').trim();
@@ -48,7 +57,7 @@ function parseBrasiliaDateTime(iso: string): { date: string; time: string } {
       // fallback below
     }
   }
-  return { date: '2026-12-18', time: '00:00' };
+  return getDefaultDateParts();
 }
 
 function formatBrasiliaPreview(dateStr: string, timeStr: string): string {
@@ -91,12 +100,13 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
     showToast,
   } = useRoom();
 
+  const defaultParts = getDefaultDateParts();
   const [blindChoice, setBlindChoice] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [addMovieOpen, setAddMovieOpen] = useState(false);
   const [showDateConfig, setShowDateConfig] = useState(false);
-  const [targetDatePart, setTargetDatePart] = useState('2026-12-18');
-  const [targetTimePart, setTargetTimePart] = useState('00:00');
+  const [targetDatePart, setTargetDatePart] = useState(defaultParts.date);
+  const [targetTimePart, setTargetTimePart] = useState(defaultParts.time);
   const [titleInput, setTitleInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -123,16 +133,16 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
     votingStatus === 'open'
       ? {
           label: room.voting.blind ? 'Votação Secreta Aberta' : 'Votação Aberta',
-          cls: 'bg-emerald-500/20 text-doom-400 border border-doom-400/40',
+          cls: 'bg-rose-500/20 text-rose-100 border border-crimson-400/50',
         }
       : votingStatus === 'revealed'
         ? {
             label: 'Vencedor Revelado',
-            cls: 'bg-amber-400/20 text-amber-300 border border-amber-400/40',
+            cls: 'bg-slate-200/15 text-slate-100 border border-slate-300/40',
           }
         : {
             label: 'Votação Fechada',
-            cls: 'bg-slate-800 text-slate-300 border border-slate-700',
+            cls: 'bg-zinc-800 text-zinc-300 border border-zinc-700',
           };
 
   const handleExport = async () => {
@@ -144,7 +154,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `doomsday-${room.code.toLowerCase()}-backup.json`;
+      link.download = `secret-wars-${room.code.toLowerCase()}-backup.json`;
       link.click();
       URL.revokeObjectURL(url);
       showToast('Backup JSON exportado!', 'success');
@@ -209,18 +219,23 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
     }
   };
 
+  const formattedDefaultBtnDate = (() => {
+    const [y, m, d] = defaultParts.date.split('-');
+    return `${d}/${m}/${y}`;
+  })();
+
   return (
     <section
       aria-label="Painel do Host"
-      className="mb-5 rounded-2xl bg-gradient-to-r from-emerald-950/90 via-obsidian-800 to-obsidian-900 border border-doom-400/50 p-4 sm:p-5 shadow-2xl space-y-4"
+      className="mb-5 rounded-2xl bg-gradient-to-r from-rose-950/75 via-obsidian-800 to-obsidian-900 border border-crimson-400/45 p-4 sm:p-5 shadow-2xl space-y-4"
     >
       {/* Discreet persistence notice ONLY when running on Render free tier without Turso */}
       {!isSoloMode && health?.ephemeralWarning === true && (
-        <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-400/40 text-amber-200 text-xs">
-          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-sky-500/10 border border-sky-400/40 text-sky-100 text-xs">
+          <AlertTriangle className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
           <span>
             <strong>Armazenamento temporário no Render:</strong> configure{' '}
-            <code className="text-amber-100">TURSO_DATABASE_URL</code> para persistência automática
+            <code className="text-white">TURSO_DATABASE_URL</code> para persistência automática
             ou baixe um backup JSON ao final da call.
           </span>
         </div>
@@ -228,7 +243,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
 
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-doom-400/15 border border-doom-400/40 flex items-center justify-center text-doom-400 font-bold text-lg shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-crimson-400/45 flex items-center justify-center text-yellow-300 font-bold text-lg shrink-0">
             ♛
           </div>
           <div>
@@ -242,7 +257,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
                 {statusPill.label}
               </span>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-zinc-400">
               Comande votações, transmissão de tela, trava de progresso, filmes extras e backup da sala.
             </p>
           </div>
@@ -250,14 +265,14 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
 
         {/* Voting & Lock controls */}
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-obsidian-950/80 border border-slate-700 text-xs text-slate-200 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-obsidian-950/80 border border-zinc-700 text-xs text-zinc-200 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={blindChoice}
               onChange={(e) => setBlindChoice(e.target.checked)}
-              className="accent-emerald-500"
+              className="accent-rose-500"
             />
-            <EyeOff className="w-3.5 h-3.5 text-emerald-400" />
+            <EyeOff className="w-3.5 h-3.5 text-rose-400" />
             🎭 Voto Secreto
           </label>
 
@@ -265,7 +280,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
             type="button"
             disabled={votingStatus === 'open'}
             onClick={() => void openVoting({ blind: blindChoice, resetExistingVotes: false })}
-            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-doom-400 disabled:opacity-45 disabled:cursor-not-allowed text-obsidian-950 text-xs font-bold uppercase tracking-wider transition cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-crimson-400 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider transition cursor-pointer"
           >
             Abrir Votação
           </button>
@@ -274,7 +289,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
             type="button"
             disabled={votingStatus !== 'open'}
             onClick={() => void revealVoting()}
-            className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-45 disabled:cursor-not-allowed text-obsidian-950 text-xs font-bold uppercase tracking-wider transition cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-white disabled:opacity-45 disabled:cursor-not-allowed text-obsidian-950 text-xs font-bold uppercase tracking-wider transition cursor-pointer"
           >
             Revelar Vencedor
           </button>
@@ -283,7 +298,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-300 text-xs font-semibold transition cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Resetar Votação
@@ -295,7 +310,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
                 setConfirmReset(false);
                 void resetVoting();
               }}
-              className="px-3 py-1.5 rounded-lg bg-red-500 hover:bg-red-400 text-white text-xs font-bold uppercase tracking-wider transition cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold uppercase tracking-wider transition cursor-pointer"
             >
               Confirmar Reset?
             </button>
@@ -321,7 +336,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
                   isBroadcasting
                     ? 'bg-red-500/20 border-red-400/50 text-red-200 hover:bg-red-500/30'
-                    : 'bg-obsidian-950 hover:bg-slate-800 border-emerald-500/40 text-emerald-300'
+                    : 'bg-obsidian-950 hover:bg-obsidian-700 border-rose-500/45 text-rose-200'
                 }`}
               >
                 <MonitorPlay className="w-3.5 h-3.5" />
@@ -337,7 +352,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
           {!isSoloMode && (
             <label
               title="Quando ativado, apenas o Host pode marcar ou desmarcar filmes como assistidos (evita que convidados alterem o progresso por engano)."
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-obsidian-950/80 border border-slate-700 text-xs text-slate-200 cursor-pointer select-none"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-obsidian-950/80 border border-zinc-700 text-xs text-zinc-200 cursor-pointer select-none"
             >
               <input
                 type="checkbox"
@@ -345,18 +360,18 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
                 onChange={(e) =>
                   void updateSettings({ lockProgress: e.target.checked })
                 }
-                className="accent-emerald-500"
+                className="accent-rose-500"
               />
-              <Lock className="w-3.5 h-3.5 text-amber-300" />
+              <Lock className="w-3.5 h-3.5 text-zinc-300" />
               Travar Progresso
-              <HelpCircle className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+              <HelpCircle className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
             </label>
           )}
 
           <button
             type="button"
             onClick={() => setAddMovieOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-rose-500/45 text-rose-200 text-xs font-semibold transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             Adicionar Filme
@@ -367,8 +382,8 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
             onClick={() => setShowDateConfig((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
               showDateConfig
-                ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
-                : 'bg-obsidian-950 hover:bg-slate-800 border-slate-700 text-slate-300'
+                ? 'bg-rose-500/20 border-crimson-400/55 text-rose-100'
+                : 'bg-obsidian-950 hover:bg-obsidian-700 border-zinc-700 text-zinc-300'
             }`}
           >
             <Calendar className="w-3.5 h-3.5" />
@@ -380,7 +395,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
           <button
             type="button"
             onClick={() => void handleExport()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-300 text-xs font-semibold transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Exportar Backup JSON
@@ -388,7 +403,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-300 text-xs font-semibold transition cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
             Importar Backup
@@ -404,7 +419,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
             <button
               type="button"
               onClick={() => void handleRotateInvite()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-rose-500/45 text-rose-200 text-xs font-semibold transition cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5" />
               Novo Convite
@@ -414,7 +429,7 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
             <button
               type="button"
               onClick={() => void hostLeave()}
-              className="px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-red-500/15 border border-slate-700 hover:border-red-500/40 text-slate-300 hover:text-red-300 text-xs font-semibold transition cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-red-500/15 border border-zinc-700 hover:border-red-500/40 text-zinc-300 hover:text-red-300 text-xs font-semibold transition cursor-pointer"
             >
               Sair do Modo Host
             </button>
@@ -423,12 +438,12 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
       </div>
 
       {showDateConfig && (
-        <div className="rounded-xl bg-obsidian-950/70 border border-slate-800 p-3.5 space-y-3">
+        <div className="rounded-xl bg-obsidian-950/70 border border-zinc-800 p-3.5 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <div className="sm:col-span-6">
               <label
                 htmlFor="host-room-title"
-                className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1"
               >
                 Título da Maratona
               </label>
@@ -437,17 +452,17 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
                 type="text"
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
-                placeholder="Ex: Maratona Vingadores: Doomsday"
-                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-slate-700 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                placeholder="Ex: Maratona Vingadores: Secret Wars"
+                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-zinc-700 text-xs text-white focus:border-crimson-400 focus:outline-none"
               />
             </div>
 
             <div className="sm:col-span-3">
               <label
                 htmlFor="host-target-date"
-                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1"
+                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1"
               >
-                <Calendar className="w-3 h-3 text-emerald-400" />
+                <Calendar className="w-3 h-3 text-rose-400" />
                 Data da Meta
               </label>
               <input
@@ -456,16 +471,16 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
                 value={targetDatePart}
                 onChange={(e) => setTargetDatePart(e.target.value)}
                 style={{ colorScheme: 'dark' }}
-                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-slate-700 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-zinc-700 text-xs text-white focus:border-crimson-400 focus:outline-none"
               />
             </div>
 
             <div className="sm:col-span-3">
               <label
                 htmlFor="host-target-time"
-                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1"
+                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1"
               >
-                <Clock className="w-3 h-3 text-emerald-400" />
+                <Clock className="w-3 h-3 text-rose-400" />
                 Horário (Brasília)
               </label>
               <input
@@ -474,13 +489,13 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
                 value={targetTimePart}
                 onChange={(e) => setTargetTimePart(e.target.value)}
                 style={{ colorScheme: 'dark' }}
-                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-slate-700 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-obsidian-950 border border-zinc-700 text-xs text-white focus:border-crimson-400 focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
-            <span className="text-[11px] text-emerald-300/90 font-medium">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+            <span className="text-[11px] text-rose-200 font-medium">
               Prévia da contagem: <strong>{formatBrasiliaPreview(targetDatePart, targetTimePart)}</strong>
             </span>
 
@@ -492,14 +507,14 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
                   setTargetDatePart(reset.date);
                   setTargetTimePart(reset.time);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-zinc-300 text-xs font-semibold transition cursor-pointer"
               >
-                Estreia (18/12/2026)
+                Estreia ({formattedDefaultBtnDate})
               </button>
               <button
                 type="button"
                 onClick={() => void handleSaveRoomMeta()}
-                className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-doom-400 text-obsidian-950 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-crimson-400 text-white text-xs font-bold uppercase tracking-wider cursor-pointer"
               >
                 Salvar Configurações
               </button>
@@ -508,7 +523,11 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
         </div>
       )}
 
-      <CustomMovieModal open={addMovieOpen} onClose={() => setAddMovieOpen(false)} />
+      {addMovieOpen && (
+        <Suspense fallback={null}>
+          <CustomMovieModal open={addMovieOpen} onClose={() => setAddMovieOpen(false)} />
+        </Suspense>
+      )}
     </section>
   );
 }

@@ -49,7 +49,7 @@ test.describe('Tier 1 — Group A: Core Catalog, Lobby, Session, Auth & Resilien
     expect(movies).toHaveLength(13);
     expect(lokiEpisodes).toHaveLength(12);
     expect(lokiEpisodes.filter((ep) => ep.isKey)).toHaveLength(5);
-    expect(defaultTargetDate).toBe('2026-12-18T00:00:00-03:00');
+    expect(defaultTargetDate).toBe('2027-12-17T00:00:00-03:00');
 
     // Verify all 4 canonical universes appear and every title has a verified TMDB w500 poster URL.
     const universes = new Set(movies.map((m) => m.universe));

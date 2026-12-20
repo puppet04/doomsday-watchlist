@@ -296,7 +296,7 @@ export function computePacing(
       remainingWeeks: round1(clampedMs / MS_PER_WEEK),
       moviesPerWeek: 0,
       hoursPerWeek: 0,
-      summary: 'Maratona concluída! Prontos para Doomsday!',
+      summary: 'Maratona concluída! Prontos para Vingadores: Secret Wars!',
     };
   }
 

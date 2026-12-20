@@ -151,7 +151,7 @@ export function LobbyModal() {
 
     const sanitized = sanitizeRoomCode(roomCode);
     if (!sanitized || sanitized.length < 2) {
-      setError('Informe o código da sala (ex: DOOM-616).');
+      setError('Informe o código da sala (ex: SECRET-616).');
       return;
     }
     const trimmedPin = showJoinHostPin ? hostPin.trim() : '';
@@ -183,10 +183,10 @@ export function LobbyModal() {
       maxWidthClass="max-w-md"
     >
       <div className="text-center mb-5">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold uppercase tracking-widest mb-3">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-200 text-[11px] font-bold uppercase tracking-widest mb-3">
           <span
             className={`w-2 h-2 rounded-full ${
-              backendReachable || checkingBackend ? 'bg-doom-400 animate-pulse' : 'bg-amber-400'
+              backendReachable || checkingBackend ? 'bg-crimson-400 animate-pulse' : 'bg-sky-400'
             }`}
           />
           {backendReachable
@@ -199,14 +199,14 @@ export function LobbyModal() {
         {/* Render h1 only when no active room Hero is on screen to guarantee strictly single <h1> */}
         {!room ? (
           <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-wide text-white">
-            Maratona Doomsday
+            Maratona Secret Wars
           </h1>
         ) : (
           <h2 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-wide text-white">
             Trocar Sala
           </h2>
         )}
-        <p className="text-xs sm:text-sm text-slate-400 mt-1">
+        <p className="text-xs sm:text-sm text-zinc-400 mt-1">
           Crie uma sala como Host para comandar a call ou entre usando o link de convite privado.
         </p>
       </div>
@@ -215,7 +215,7 @@ export function LobbyModal() {
       <div
         role="tablist"
         aria-label="Modo de entrada"
-        className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-obsidian-950 border border-slate-800 mb-5"
+        className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-obsidian-950 border border-zinc-800 mb-5"
       >
         <button
           type="button"
@@ -230,8 +230,8 @@ export function LobbyModal() {
           }}
           className={`py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
             tab === 'create'
-              ? 'bg-emerald-500 text-obsidian-950'
-              : 'text-slate-400 hover:text-white'
+              ? 'bg-rose-600 text-white'
+              : 'text-zinc-400 hover:text-white'
           }`}
         >
           Criar Sala
@@ -249,8 +249,8 @@ export function LobbyModal() {
           }}
           className={`py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition cursor-pointer ${
             tab === 'join'
-              ? 'bg-emerald-500 text-obsidian-950'
-              : 'text-slate-400 hover:text-white'
+              ? 'bg-rose-600 text-white'
+              : 'text-zinc-400 hover:text-white'
           }`}
         >
           Entrar na Sala
@@ -261,7 +261,7 @@ export function LobbyModal() {
         <div>
           <label
             htmlFor="lobby-nickname"
-            className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+            className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1.5"
           >
             Seu Apelido na Call
           </label>
@@ -272,16 +272,16 @@ export function LobbyModal() {
             value={nickname}
             onChange={(e) => setNickname(e.target.value)}
             placeholder="Ex: Victor, Stark, Wanda..."
-            className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white text-sm placeholder-slate-500"
+            className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-zinc-700 focus:border-crimson-400 focus:outline-none text-white text-sm placeholder-zinc-500"
           />
         </div>
 
         <div>
           <label
             htmlFor="lobby-room-code"
-            className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+            className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1.5"
           >
-            Código da Sala {tab === 'create' && <span className="text-slate-500">(opcional)</span>}
+            Código da Sala {tab === 'create' && <span className="text-zinc-500">(opcional)</span>}
           </label>
           <div className="flex gap-2">
             <input
@@ -303,8 +303,8 @@ export function LobbyModal() {
                 setRoomCode(raw.toUpperCase().slice(0, 16));
                 setExistingConflictCode(null);
               }}
-              placeholder="Ex: DOOM-616"
-              className="flex-1 min-w-0 px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-emerald-300 font-display tracking-widest uppercase text-base placeholder-slate-500"
+              placeholder="Ex: SECRET-616"
+              className="flex-1 min-w-0 px-4 py-3 rounded-xl bg-obsidian-950 border border-zinc-700 focus:border-crimson-400 focus:outline-none text-rose-200 font-display tracking-widest uppercase text-base placeholder-zinc-500"
             />
             {tab === 'create' && (
               <button
@@ -314,7 +314,7 @@ export function LobbyModal() {
                   setExistingConflictCode(null);
                 }}
                 title="Gerar código aleatório"
-                className="inline-flex items-center gap-1.5 px-3 py-3 rounded-xl bg-obsidian-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-3 rounded-xl bg-obsidian-900 hover:bg-obsidian-700 border border-zinc-700 text-zinc-300 text-xs font-semibold transition cursor-pointer shrink-0"
               >
                 <Dices className="w-4 h-4" />
                 Gerar
@@ -327,10 +327,10 @@ export function LobbyModal() {
           <div>
             <label
               htmlFor="lobby-invite-key"
-              className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+              className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1.5"
             >
-              <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
-              Chave de Convite <span className="text-slate-500">(opcional)</span>
+              <KeyRound className="w-3.5 h-3.5 text-rose-400" />
+              Chave de Convite <span className="text-zinc-500">(opcional)</span>
             </label>
             <input
               id="lobby-invite-key"
@@ -348,10 +348,10 @@ export function LobbyModal() {
                 }
               }}
               placeholder="Cole o link ou chave de acesso"
-              className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white font-mono text-xs placeholder-slate-500 placeholder:font-sans placeholder:text-sm"
+              className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-zinc-700 focus:border-crimson-400 focus:outline-none text-white font-mono text-xs placeholder-zinc-500 placeholder:font-sans placeholder:text-sm"
             />
             {inviteKeyInput.trim().length > 0 && (
-              <div className="inline-flex items-center gap-1.5 mt-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold">
+              <div className="inline-flex items-center gap-1.5 mt-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-200 text-[11px] font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                 Convite validado pelo link
               </div>
@@ -363,7 +363,7 @@ export function LobbyModal() {
                   setShowJoinHostPin((prev) => !prev);
                   setHostPin('');
                 }}
-                className="text-[11px] text-slate-400 hover:text-emerald-300 underline underline-offset-2 transition cursor-pointer text-left"
+                className="text-[11px] text-zinc-400 hover:text-rose-200 underline underline-offset-2 transition cursor-pointer text-left"
               >
                 {showJoinHostPin
                   ? 'Cancelar entrada com PIN — entrar como convidado'
@@ -377,7 +377,7 @@ export function LobbyModal() {
           <div>
             <label
               htmlFor="lobby-pin"
-              className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5"
+              className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1.5"
             >
               {tab === 'create'
                 ? 'PIN do Host (4 a 6 dígitos)'
@@ -391,10 +391,10 @@ export function LobbyModal() {
               maxLength={6}
               value={hostPin}
               onChange={(e) => setHostPin(e.target.value)}
-              placeholder={tab === 'create' ? 'Ex: 2026' : 'Digite o PIN definido ao criar a sala'}
-              className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white tracking-[0.3em] text-sm placeholder-slate-500 placeholder:tracking-normal"
+              placeholder={tab === 'create' ? 'Ex: 2027' : 'Digite o PIN definido ao criar a sala'}
+              className="w-full px-4 py-3 rounded-xl bg-obsidian-950 border border-zinc-700 focus:border-crimson-400 focus:outline-none text-white tracking-[0.3em] text-sm placeholder-zinc-500 placeholder:tracking-normal"
             />
-            <p className="text-[11px] text-slate-500 mt-1">
+            <p className="text-[11px] text-zinc-500 mt-1">
               {tab === 'create'
                 ? 'Validado com segurança no servidor para controlar votações, sessão de play e progresso.'
                 : 'Só use se você for o criador da sala. Quem entra pelo link participa automaticamente como convidado.'}
@@ -413,7 +413,7 @@ export function LobbyModal() {
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleEnterConflictAsHost()}
-                className="w-full py-2 px-3 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
+                className="w-full py-2 px-3 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/45 text-rose-200 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
               >
                 Entrar na sala {existingConflictCode} como Host
               </button>
@@ -424,7 +424,7 @@ export function LobbyModal() {
         <button
           type="submit"
           disabled={submitting || (!checkingBackend && !backendReachable)}
-          className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-doom-400 disabled:opacity-50 disabled:cursor-not-allowed text-obsidian-950 font-display text-lg font-bold uppercase tracking-wider transition shadow-lg shadow-emerald-950/60 cursor-pointer"
+          className="w-full py-3.5 rounded-xl bg-rose-600 hover:bg-crimson-400 disabled:opacity-50 disabled:cursor-not-allowed text-white font-display text-lg font-bold uppercase tracking-wider transition shadow-lg shadow-rose-950/60 cursor-pointer"
         >
           {submitting
             ? 'Conectando...'
@@ -435,12 +435,12 @@ export function LobbyModal() {
       </form>
 
       {tab === 'join' && backendReachable && recentRooms.length > 0 && (
-        <div className="mt-4 pt-4 border-t border-slate-800/80 space-y-2">
+        <div className="mt-4 pt-4 border-t border-zinc-800/80 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
               Suas salas recentes
             </span>
-            <span className="text-[11px] text-slate-500">Salvas só neste navegador</span>
+            <span className="text-[11px] text-zinc-500">Salvas só neste navegador</span>
           </div>
 
           <div className="max-h-40 overflow-y-auto space-y-1.5 pr-0.5">
@@ -468,27 +468,27 @@ export function LobbyModal() {
                     }}
                     className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition cursor-pointer disabled:opacity-60 ${
                       isSelected
-                        ? 'bg-emerald-500/15 border-emerald-400/60'
-                        : 'bg-obsidian-950/90 hover:bg-slate-800/70 border-slate-800'
+                        ? 'bg-rose-500/15 border-crimson-400/60'
+                        : 'bg-obsidian-950/90 hover:bg-obsidian-700/70 border-zinc-800'
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-display text-sm font-bold tracking-wider text-emerald-300 truncate">
+                        <span className="font-display text-sm font-bold tracking-wider text-rose-200 truncate">
                           {item.code}
                         </span>
                         {item.isHost && (
-                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/40 text-amber-300">
+                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200/15 border border-slate-300/35 text-slate-200">
                             Host
                           </span>
                         )}
                         {hasSaved && (
-                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
+                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200">
                             Reentrar
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-400 truncate">
+                      <div className="text-[11px] text-zinc-400 truncate">
                         {item.nickname}
                       </div>
                     </div>
@@ -499,7 +499,7 @@ export function LobbyModal() {
                     onClick={() => removeRecentRoom(item.code)}
                     aria-label={`Remover ${item.code} do histórico`}
                     title="Remover do histórico"
-                    className="shrink-0 p-2 rounded-xl bg-obsidian-950/90 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-red-300 transition cursor-pointer disabled:opacity-50"
+                    className="shrink-0 p-2 rounded-xl bg-obsidian-950/90 hover:bg-obsidian-700 border border-zinc-800 text-zinc-400 hover:text-red-300 transition cursor-pointer disabled:opacity-50"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -511,8 +511,8 @@ export function LobbyModal() {
       )}
 
       {!checkingBackend && !backendReachable && (
-        <div className="mt-4 pt-4 border-t border-slate-800/80">
-          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-2">
+        <div className="mt-4 pt-4 border-t border-zinc-800/80">
+          <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-400/35 text-sky-100 text-xs space-y-2">
             <p>
               O servidor multiplayer não respondeu ainda (pode estar acordando ou offline). Tente
               novamente ou continue no <strong>Modo Solo / Demo</strong>.
@@ -521,14 +521,14 @@ export function LobbyModal() {
               <button
                 type="button"
                 onClick={() => void retryBackendCheck()}
-                className="w-full py-2 px-3 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-emerald-300 font-semibold text-xs transition cursor-pointer"
+                className="w-full py-2 px-3 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-rose-200 font-semibold text-xs transition cursor-pointer"
               >
                 Tentar conectar novamente
               </button>
               <button
                 type="button"
                 onClick={() => enterSoloMode(nickname)}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-obsidian-950 font-bold uppercase tracking-wider text-xs transition cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-slate-200 hover:bg-white text-obsidian-950 font-bold uppercase tracking-wider text-xs transition cursor-pointer"
               >
                 <Sparkles className="w-4 h-4" />
                 Continuar no Modo Solo / Demo
@@ -543,7 +543,7 @@ export function LobbyModal() {
           <button
             type="button"
             onClick={closeLobbyModal}
-            className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+            className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
           >
             Cancelar
           </button>

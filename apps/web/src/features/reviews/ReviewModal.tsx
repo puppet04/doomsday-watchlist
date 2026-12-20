@@ -68,22 +68,22 @@ export function ReviewModal() {
       title={`Avaliações — ${movie.shortTitle}`}
       maxWidthClass="max-w-lg"
     >
-      <div className="mb-4 flex items-center justify-between gap-2 text-xs text-slate-300">
+      <div className="mb-4 flex items-center justify-between gap-2 text-xs text-zinc-300">
         <span className="font-semibold text-white truncate">{movie.title}</span>
         {avg.count > 0 ? (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-300 font-bold shrink-0">
-            <Star className="w-3.5 h-3.5 fill-amber-300" />
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-yellow-300 font-bold shrink-0">
+            <Star className="w-3.5 h-3.5 fill-yellow-300" />
             {avg.average} ({avg.count})
           </span>
         ) : (
-          <span className="text-slate-500 shrink-0">Sem notas ainda</span>
+          <span className="text-zinc-500 shrink-0">Sem notas ainda</span>
         )}
       </div>
 
       {/* Form */}
-      <form onSubmit={handleSubmit} className="space-y-3 pb-4 border-b border-slate-800">
+      <form onSubmit={handleSubmit} className="space-y-3 pb-4 border-b border-zinc-800">
         <div>
-          <div className="text-xs font-semibold text-slate-300 mb-1.5">Sua Nota</div>
+          <div className="text-xs font-semibold text-zinc-300 mb-1.5">Sua Nota</div>
           <div className="flex items-center gap-1.5">
             {[1, 2, 3, 4, 5].map((value) => (
               <button
@@ -93,12 +93,12 @@ export function ReviewModal() {
                 onClick={() => setStars(value)}
                 className={`p-2 rounded-xl border transition cursor-pointer ${
                   value <= stars
-                    ? 'bg-amber-400/20 border-amber-400/60 text-amber-300'
-                    : 'bg-obsidian-950 border-slate-800 text-slate-600 hover:text-slate-400'
+                    ? 'bg-rose-500/20 border-crimson-400/60 text-yellow-300'
+                    : 'bg-obsidian-950 border-zinc-800 text-zinc-600 hover:text-zinc-400'
                 }`}
               >
                 <Star
-                  className={`w-5 h-5 ${value <= stars ? 'fill-amber-300' : ''}`}
+                  className={`w-5 h-5 ${value <= stars ? 'fill-yellow-300' : ''}`}
                 />
               </button>
             ))}
@@ -107,10 +107,10 @@ export function ReviewModal() {
 
         <div>
           <div className="flex items-center justify-between text-xs mb-1">
-            <label htmlFor="review-comment" className="font-semibold text-slate-300">
+            <label htmlFor="review-comment" className="font-semibold text-zinc-300">
               Comentário (opcional)
             </label>
-            <span className="text-slate-400 tabular-nums">{comment.length} / 200</span>
+            <span className="text-zinc-400 tabular-nums">{comment.length} / 200</span>
           </div>
           <textarea
             id="review-comment"
@@ -119,19 +119,19 @@ export function ReviewModal() {
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             placeholder="O que achou desse filme na maratona?"
-            className="w-full px-3.5 py-2.5 rounded-xl bg-obsidian-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-xs text-white resize-none"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-obsidian-950 border border-zinc-700 focus:border-crimson-400 focus:outline-none text-xs text-white resize-none"
           />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="inline-flex items-center gap-2 text-xs text-amber-200 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 text-xs text-rose-200 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={hasSpoilers}
               onChange={(e) => setHasSpoilers(e.target.checked)}
-              className="accent-amber-400"
+              className="accent-rose-500"
             />
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
             Contém spoilers
           </label>
 
@@ -140,7 +140,7 @@ export function ReviewModal() {
               <button
                 type="button"
                 onClick={() => void deleteReview(movie.id)}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-obsidian-950 hover:bg-red-500/20 border border-slate-700 hover:border-red-500/40 text-xs text-red-300 cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-obsidian-950 hover:bg-red-500/20 border border-zinc-700 hover:border-red-500/40 text-xs text-red-300 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Excluir
@@ -149,7 +149,7 @@ export function ReviewModal() {
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-doom-400 text-obsidian-950 text-xs font-bold uppercase tracking-wider cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-crimson-400 text-white text-xs font-bold uppercase tracking-wider cursor-pointer"
             >
               {saving ? 'Salvando...' : 'Salvar Avaliação'}
             </button>
@@ -160,7 +160,7 @@ export function ReviewModal() {
       {/* Reviews List */}
       <div className="mt-4 space-y-2.5 max-h-60 overflow-y-auto pr-1">
         {reviews.length === 0 ? (
-          <p className="text-xs text-slate-500 text-center py-4">
+          <p className="text-xs text-zinc-500 text-center py-4">
             Seja o primeiro da call a avaliar este título!
           </p>
         ) : (
@@ -173,16 +173,16 @@ export function ReviewModal() {
             return (
               <div
                 key={rev.participantId}
-                className="p-3 rounded-xl bg-obsidian-950/90 border border-slate-800 space-y-1.5"
+                className="p-3 rounded-xl bg-obsidian-950/90 border border-zinc-800 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-white">{rev.participantName}</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-amber-300 font-bold">
+                    <span className="text-yellow-300 font-bold">
                       {'★'.repeat(rev.stars)}
-                      <span className="text-slate-700">{'★'.repeat(5 - rev.stars)}</span>
+                      <span className="text-zinc-700">{'★'.repeat(5 - rev.stars)}</span>
                     </span>
-                    <span className="text-[10px] text-slate-500">
+                    <span className="text-[10px] text-zinc-500">
                       {new Date(rev.updatedAt).toLocaleDateString('pt-BR')}
                     </span>
                   </div>
@@ -190,21 +190,21 @@ export function ReviewModal() {
 
                 {rev.comment &&
                   (isHiddenSpoiler ? (
-                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-400/30">
-                      <span className="text-xs text-amber-200">
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-400/40">
+                      <span className="text-xs text-rose-100">
                         ⚠️ Comentário marcado com spoiler
                       </span>
                       <button
                         type="button"
                         onClick={() => toggleRevealSpoiler(rev.participantId)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-obsidian-950 text-[11px] font-bold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-crimson-400 text-white text-[11px] font-bold cursor-pointer"
                       >
                         <Eye className="w-3 h-3" />
                         Revelar spoiler
                       </button>
                     </div>
                   ) : (
-                    <p className="text-xs text-slate-300 leading-relaxed break-words">
+                    <p className="text-xs text-zinc-300 leading-relaxed break-words">
                       {rev.comment}
                     </p>
                   ))}

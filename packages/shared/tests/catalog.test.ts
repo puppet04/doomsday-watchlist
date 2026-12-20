@@ -172,7 +172,7 @@ describe('DOOMSDAY_CATALOG & constants', () => {
   });
 
   it('exports valid UI filter, color, emoji, date, and catalog response constants', () => {
-    expect(DEFAULT_TARGET_DATE).toBe('2026-12-18T00:00:00-03:00');
+    expect(DEFAULT_TARGET_DATE).toBe('2027-12-17T00:00:00-03:00');
     expect(() => IsoDateStringSchema.parse(DEFAULT_TARGET_DATE)).not.toThrow();
     expect(() => RoomCodeSchema.parse(DEFAULT_ROOM_CODE)).not.toThrow();
 

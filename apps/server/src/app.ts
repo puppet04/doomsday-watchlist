@@ -135,6 +135,10 @@ export async function buildServer(
     }
     if (req.url.startsWith('/api/') || req.url === '/api') {
       reply.header('Cache-Control', 'no-store, private');
+    } else if (req.url.startsWith('/assets/')) {
+      reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+    } else if (req.url === '/' || req.url === '/index.html') {
+      reply.header('Cache-Control', 'no-cache');
     }
     return payload;
   });

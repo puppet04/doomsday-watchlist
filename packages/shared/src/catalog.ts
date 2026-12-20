@@ -1,7 +1,7 @@
 import type { LokiEpisode, MovieItem } from './schemas.js';
 
-export const DEFAULT_TARGET_DATE = '2026-12-18T00:00:00-03:00' as const;
-export const DEFAULT_ROOM_CODE = 'DOOM-616' as const;
+export const DEFAULT_TARGET_DATE = '2027-12-17T00:00:00-03:00' as const;
+export const DEFAULT_ROOM_CODE = 'SECRET-616' as const;
 
 export const CURATED_UNIVERSES = [
   'Terra-616',
@@ -28,14 +28,14 @@ export const REACTION_EMOJIS = ['🔥', '🤯', '😂', '😭', '👏', '🍿', 
 export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
 
 export const AVATAR_COLORS = [
-  '#00e676',
-  '#10b981',
+  '#e11d48',
+  '#fb7185',
   '#38bdf8',
   '#818cf8',
-  '#f59e0b',
   '#f43f5e',
-  '#c084fc',
-  '#fb923c',
+  '#a78bfa',
+  '#2dd4bf',
+  '#e2e8f0',
 ] as const;
 export type AvatarColor = (typeof AVATAR_COLORS)[number];
 
@@ -247,7 +247,7 @@ export const DOOMSDAY_CATALOG: readonly MovieItem[] = [
       from: '#2e1065',
       via: '#4c1d95',
       to: '#050706',
-      accent: '#f59e0b',
+      accent: '#fde047',
     },
     icon: 'infinity',
   },

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { Participant } from '@doomsday/shared';
 
 interface AvatarBadgeProps {
@@ -5,7 +6,10 @@ interface AvatarBadgeProps {
   isMe?: boolean;
 }
 
-export function AvatarBadge({ participant, isMe = false }: AvatarBadgeProps) {
+export const AvatarBadge = memo(function AvatarBadge({
+  participant,
+  isMe = false,
+}: AvatarBadgeProps) {
   const initial = participant.nickname.trim().charAt(0).toUpperCase() || '?';
   const online = participant.online !== false;
 
@@ -14,8 +18,8 @@ export function AvatarBadge({ participant, isMe = false }: AvatarBadgeProps) {
       title={`${participant.nickname}${participant.isHost ? ' (Host)' : ''}${online ? ' • Online' : ' • Offline'}`}
       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs transition ${
         participant.isHost
-          ? 'bg-emerald-500/15 border-doom-400/45 text-emerald-200'
-          : 'bg-obsidian-950/90 border-slate-700/80 text-slate-200'
+          ? 'bg-rose-500/15 border-crimson-400/50 text-rose-100'
+          : 'bg-obsidian-950/90 border-zinc-700/80 text-zinc-200'
       } ${online ? 'opacity-100' : 'opacity-55'}`}
     >
       <span
@@ -29,15 +33,15 @@ export function AvatarBadge({ participant, isMe = false }: AvatarBadgeProps) {
         {isMe ? ' (Você)' : ''}
       </span>
       {participant.isHost && (
-        <span className="text-amber-300 text-xs leading-none" aria-label="Host">
+        <span className="text-yellow-300 text-xs leading-none" aria-label="Host">
           ♛
         </span>
       )}
       <span
         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-          online ? 'bg-doom-400' : 'bg-slate-600'
+          online ? 'bg-crimson-400' : 'bg-zinc-600'
         }`}
       />
     </div>
   );
-}
+});

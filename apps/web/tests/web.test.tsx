@@ -133,7 +133,7 @@ describe('@doomsday/web components & solo engine', () => {
     // Open Transmitir Tela -> confirm 6-viewer P2P warning & DRM hardware acceleration notice
     const streamBtn = screen.getByRole('button', { name: /transmitir tela/i });
     fireEvent.click(streamBtn);
-    expect(screen.getByText(/máx\. 6 espectadores/i)).toBeInTheDocument();
+    expect(await screen.findByText(/máx\. 6 espectadores/i)).toBeInTheDocument();
     expect(screen.getByText(/usar aceleração gráfica quando disponível/i)).toBeInTheDocument();
 
     localStorage.clear();
@@ -489,6 +489,41 @@ describe('@doomsday/web components & solo engine', () => {
 
       mgr.dispose();
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows Secret Wars branding, 17/12/2027 default target button, FilterBar counter, and Limpar filtros reset', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
+
+    try {
+      render(<App />);
+
+      const soloBtn = await screen.findByRole('button', {
+        name: /continuar no modo solo/i,
+      });
+      fireEvent.click(soloBtn);
+
+      expect(await screen.findByText(/secret wars countdown/i)).toBeInTheDocument();
+      expect(screen.getByText(/mostrando 13 de 13/i)).toBeInTheDocument();
+
+      // Open HostPanel -> verify Estreia (17/12/2027)
+      fireEvent.click(screen.getByRole('button', { name: /título & data alvo/i }));
+      expect(screen.getByRole('button', { name: /estreia \(17\/12\/2027\)/i })).toBeInTheDocument();
+
+      // Search something impossible -> empty state + Limpar filtros restores all 13
+      const search = screen.getByRole('searchbox', { name: /buscar título/i });
+      fireEvent.change(search, { target: { value: 'xyznonexistentmovie999' } });
+      expect(screen.getByText(/mostrando 0 de 13/i)).toBeInTheDocument();
+
+      const clearButtons = screen.getAllByRole('button', { name: /limpar filtros/i });
+      expect(clearButtons.length).toBeGreaterThanOrEqual(1);
+      fireEvent.click(clearButtons[0]!);
+      expect(screen.getByText(/mostrando 13 de 13/i)).toBeInTheDocument();
+    } finally {
+      localStorage.clear();
       vi.unstubAllGlobals();
     }
   });
