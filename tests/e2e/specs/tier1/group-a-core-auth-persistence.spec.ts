@@ -39,14 +39,14 @@ test.describe('Tier 1 — Group A: Core Catalog, Lobby, Session, Auth & Resilien
     }
   });
 
-  test('T1-A2: GET /api/catalog/doomsday exposes 13 curated titles, 4 universes, verified TMDB URLs & 12 Loki eps', async ({
+  test('T1-A2: GET /api/catalog/doomsday exposes 14 curated titles, 4 universes, verified TMDB URLs & 12 Loki eps', async ({
     api,
   }) => {
     const res = await api.getCatalog();
     expect(res.status).toBe(200);
 
     const { movies, lokiEpisodes, defaultTargetDate } = res.body;
-    expect(movies).toHaveLength(13);
+    expect(movies).toHaveLength(14);
     expect(lokiEpisodes).toHaveLength(12);
     expect(lokiEpisodes.filter((ep) => ep.isKey)).toHaveLength(5);
     expect(defaultTargetDate).toBe('2027-12-17T00:00:00-03:00');
@@ -63,14 +63,14 @@ test.describe('Tier 1 — Group A: Core Catalog, Lobby, Session, Auth & Resilien
       expect(movie.posterUrl).toMatch(/^https:\/\/image\.tmdb\.org\/t\/p\/w500\/.+/);
     }
 
-    // Verify canonical marathon runtime totals: Full = 36h 40min (2200m), Enxuto = 31h 00min (1860m).
+    // Verify canonical marathon runtime totals: Full = 39h 10min (2350m), Enxuto = 33h 30min (2010m).
     const fullMinutes = movies.reduce((sum, m) => sum + m.minutes, 0);
-    expect(fullMinutes).toBe(2200);
+    expect(fullMinutes).toBe(2350);
     const lokiMovie = findMovieByTitleMatch(movies, /loki/i);
     expect(lokiMovie).toBeDefined();
     expect(lokiMovie?.minutes).toBe(580);
     const enxutoMinutes = fullMinutes - 580 + 240;
-    expect(enxutoMinutes).toBe(1860);
+    expect(enxutoMinutes).toBe(2010);
   });
 
   test('T1-A3: Room creation (auto & custom code), exists check, join & room snapshot', async ({
@@ -306,7 +306,7 @@ test.describe('Tier 1 — Group A: Core Catalog, Lobby, Session, Auth & Resilien
     const snapshotEvt = await ws.subscribe(code, hostToken);
     expect(snapshotEvt.type).toBe('room:snapshot');
     expect(snapshotEvt.payload.room.code).toBe(code);
-    expect(snapshotEvt.payload.room.movies).toHaveLength(13);
+    expect(snapshotEvt.payload.room.movies).toHaveLength(14);
     expect(typeof snapshotEvt.payload.serverTime).toBe('number');
 
     const sentAt = Date.now();

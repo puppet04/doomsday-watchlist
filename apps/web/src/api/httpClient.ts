@@ -2,6 +2,7 @@ import type {
   AddMovieRequest,
   AddMovieResponse,
   CatalogResponse,
+  CatalogSearchResponse,
   CreateRoomRequest,
   CreateRoomResponse,
   DeleteMovieResponse,
@@ -129,6 +130,14 @@ export class HttpClient {
     return this.request<TmdbSearchResponse>(
       'GET',
       `/api/tmdb/search?q=${encodeURIComponent(query)}`,
+      { token }
+    );
+  }
+
+  searchCatalog(token: string, query: string): Promise<CatalogSearchResponse> {
+    return this.request<CatalogSearchResponse>(
+      'GET',
+      `/api/catalog/search?q=${encodeURIComponent(query)}`,
       { token }
     );
   }

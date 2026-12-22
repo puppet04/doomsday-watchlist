@@ -261,10 +261,10 @@ test.describe('Tier 1 — Group E: Reviews, Podium, Activity Feed, Custom Movies
       5_000,
       { fromIndex: c1 },
     );
-    expect(evtAdd.payload.movies).toHaveLength(14);
+    expect(evtAdd.payload.movies).toHaveLength(15);
     expect(evtAdd.payload.movies.some((m) => m.id === addRes.body.movie.id)).toBe(true);
 
-    // Delete custom movie -> returns to 13 movies
+    // Delete custom movie -> returns to 14 movies
     const c2 = guestWs.mark();
     const delRes = await hostApi.deleteMovie(code, addRes.body.movie.id);
     expect(delRes.status).toBe(200);
@@ -276,7 +276,7 @@ test.describe('Tier 1 — Group E: Reviews, Podium, Activity Feed, Custom Movies
       5_000,
       { fromIndex: c2 },
     );
-    expect(evtDel.payload.movies).toHaveLength(13);
+    expect(evtDel.payload.movies).toHaveLength(14);
     expect(evtDel.payload.movies.some((m) => m.id === addRes.body.movie.id)).toBe(false);
   });
 
@@ -358,7 +358,7 @@ test.describe('Tier 1 — Group E: Reviews, Podium, Activity Feed, Custom Movies
     await soloSession.page.goto('/', { waitUntil: 'domcontentloaded' });
     await enterSoloModeIfPrompted(soloSession.page);
 
-    await expect(soloSession.page.locator('[data-testid^="movie-card-"]')).toHaveCount(13);
+    await expect(soloSession.page.locator('[data-testid^="movie-card-"]')).toHaveCount(14);
 
     // Toggle watched locally and verify persistence across F5 reload
     const watchBtn = getWatchedButton(soloSession.page, firstMovie.id);
@@ -383,7 +383,7 @@ test.describe('Tier 1 — Group E: Reviews, Podium, Activity Feed, Custom Movies
     const paramSession = await multiBrowser.createSession({ stubTmdbImages: true });
     await openWithUnreachableApiParam(paramSession.page);
     await enterSoloModeIfPrompted(paramSession.page);
-    await expect(paramSession.page.locator('[data-testid^="movie-card-"]')).toHaveCount(13);
+    await expect(paramSession.page.locator('[data-testid^="movie-card-"]')).toHaveCount(14);
     assertNoUncaughtPageErrors(paramSession);
   });
 });

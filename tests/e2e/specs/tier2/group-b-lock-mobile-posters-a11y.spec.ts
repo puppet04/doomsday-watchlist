@@ -117,7 +117,7 @@ test.describe('Tier 2 — Group B: Progress Lock, 320px Mobile, Countdown Zero-S
     assertNoUncaughtPageErrors(session);
   });
 
-  test('T2-B4: Poster CDN failure (image.tmdb.org/** aborted) switches cleanly to 13 inline <svg> fallbacks + TMDB footer', async ({
+  test('T2-B4: Poster CDN failure (image.tmdb.org/** aborted) switches cleanly to 14 inline <svg> fallbacks + TMDB footer', async ({
     api,
     multiBrowser,
   }) => {
@@ -125,7 +125,7 @@ test.describe('Tier 2 — Group B: Progress Lock, 320px Mobile, Countdown Zero-S
     const session = await multiBrowser.createSession({ blockTmdbImages: true });
 
     await joinRoomViaUi(session.page, { code, nickname: 'FallbackGuest', viaDeepLink: true });
-    await assertPosterSvgFallbacksHealthy(session.page, 13);
+    await assertPosterSvgFallbacksHealthy(session.page, 14);
 
     const footer = session.page.locator('footer').first();
     await expect(footer).toBeVisible();

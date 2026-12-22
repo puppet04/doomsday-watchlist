@@ -57,7 +57,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     expect(isMovieWatched(evt2.payload.watched, movie.id)).toBe(false);
   });
 
-  test('T1-B2: Loki Full (12 eps / 36h 40min) vs Enxuto (5 key eps / 31h 00min) & proportional ARIA progressbar', async ({
+  test('T1-B2: Loki Full (12 eps / 39h 10min) vs Enxuto (5 key eps / 33h 30min) & proportional ARIA progressbar', async ({
     api,
     multiBrowser,
   }) => {
@@ -87,7 +87,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     const session = await multiBrowser.createSession({ stubTmdbImages: true });
     await joinRoomViaUi(session.page, { code, nickname: 'ViewerLoki', viaDeepLink: true });
 
-    await expect(session.page.getByText(/36h\s*40m/i)).toBeVisible();
+    await expect(session.page.getByText(/39h\s*10m/i)).toBeVisible();
     const progressBar = session.page.getByRole('progressbar').first();
     await expect(progressBar).toBeVisible();
     expect(await progressBar.getAttribute('aria-valuemin')).toBe('0');
@@ -96,12 +96,12 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     const fullVal = Number(await progressBar.getAttribute('aria-valuenow'));
     expect(fullVal).toBeGreaterThan(0);
 
-    // Switch to Enxuto (short) mode -> total drops to 31h 00min and proportional percentage strictly rises
+    // Switch to Enxuto (short) mode -> total drops to 33h 30min and proportional percentage strictly rises
     const shortRes = await hostApi.patchLoki(code, { mode: 'short' });
     expect(shortRes.status).toBe(200);
     expect(shortRes.body.lokiMode).toBe('short');
 
-    await expect(session.page.getByText(/31h(\s*00m|\s*0m)?/i).first()).toBeVisible();
+    await expect(session.page.getByText(/33h\s*30m/i).first()).toBeVisible();
     await expect
       .poll(async () => Number(await progressBar.getAttribute('aria-valuenow')), {
         timeout: 8_000,
@@ -168,7 +168,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     await joinRoomViaUi(session.page, { code, nickname: 'FilterGuest', viaDeepLink: true });
 
     const allCards = session.page.locator('[data-testid^="movie-card-"]');
-    await expect(allCards).toHaveCount(13);
+    await expect(allCards).toHaveCount(14);
 
     // Filter by universe
     const universeBtn = session.page
@@ -181,7 +181,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     // Reset universe filter to All
     const allUniverseBtn = session.page.getByRole('button', { name: /todos/i }).first();
     await allUniverseBtn.click();
-    await expect(allCards).toHaveCount(13);
+    await expect(allCards).toHaveCount(14);
 
     // Filter by status (Assistidos)
     const watchedFilter = session.page.getByRole('button', { name: /^assistidos$/i }).first();
@@ -203,7 +203,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     await expect(allCards).toHaveCount(1);
     await expect(session.page.getByText(/loki/i).first()).toBeVisible();
     await searchInput.fill('');
-    await expect(allCards).toHaveCount(13);
+    await expect(allCards).toHaveCount(14);
 
     // Switch sort order (runtime / duração) and verify rendered card order updates
     const sortSelect = session.page
@@ -221,7 +221,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     const sortedOrder = await allCards.evaluateAll((els) =>
       els.map((el) => el.getAttribute('data-testid')),
     );
-    expect(sortedOrder).toHaveLength(13);
+    expect(sortedOrder).toHaveLength(14);
     expect(sortedOrder).not.toEqual(initialOrder);
 
     assertNoUncaughtPageErrors(session);
@@ -267,7 +267,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
 
     // Escape returns to Grid
     await session.page.keyboard.press('Escape');
-    await expect(session.page.locator('[data-testid^="movie-card-"]')).toHaveCount(13);
+    await expect(session.page.locator('[data-testid^="movie-card-"]')).toHaveCount(14);
 
     assertNoUncaughtPageErrors(session);
   });

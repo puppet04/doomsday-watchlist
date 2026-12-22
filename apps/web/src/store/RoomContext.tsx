@@ -11,6 +11,7 @@ import {
 import {
   computeMarathonStats,
   sanitizeRoomCode,
+  type CatalogSearchResult,
   type CustomMovieInput,
   type HealthResponse,
   type LokiMode,
@@ -297,6 +298,7 @@ interface RoomContextValue {
   endpointConfig: BackendEndpointConfig;
   health: HealthResponse | null;
   checkingBackend: boolean;
+  wakingBackend: boolean;
   backendReachable: boolean;
   recentRooms: RecentRoomItem[];
   isSoloMode: boolean;
@@ -359,6 +361,7 @@ interface RoomContextValue {
   addCustomMovie: (input: CustomMovieInput) => Promise<void>;
   deleteMovie: (movieId: string) => Promise<void>;
   searchTmdb: (query: string) => Promise<TmdbSearchResult[]>;
+  searchCatalog: (query: string) => Promise<CatalogSearchResult[]>;
   openVoting: (opts: { blind?: boolean; resetExistingVotes?: boolean }) => Promise<void>;
   revealVoting: () => Promise<void>;
   tiebreakVoting: (
@@ -438,6 +441,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const [checkingBackend, setCheckingBackend] = useState<boolean>(
     !endpointConfig.isStaticWithoutBackend
   );
+  const [wakingBackend, setWakingBackend] = useState(false);
   const [backendReachable, setBackendReachable] = useState(false);
   const [recentRooms, setRecentRooms] = useState<RecentRoomItem[]>(() => readRecentRooms());
   const [inviteKey, setInviteKey] = useState<string | null>(null);
@@ -925,11 +929,28 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 
       if (!endpointConfig.isStaticWithoutBackend) {
         setCheckingBackend(true);
+        setWakingBackend(false);
+        const startedAt = Date.now();
         try {
           probedHealth = await http.getHealth(20_000);
           reachable = probedHealth.status === 'ok';
-        } catch {
-          reachable = false;
+        } catch (err) {
+          const elapsed = Date.now() - startedAt;
+          const status = err instanceof ApiClientError ? err.status : 0;
+          const maybeColdStart =
+            elapsed >= 4_000 &&
+            (status === 0 || status === 408 || status === 502 || status === 503 || status === 504);
+          if (maybeColdStart && !cancelled) {
+            setWakingBackend(true);
+            try {
+              probedHealth = await http.getHealth(35_000);
+              reachable = probedHealth.status === 'ok';
+            } catch {
+              reachable = false;
+            }
+          } else {
+            reachable = false;
+          }
         }
       }
 
@@ -937,6 +958,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       stripInviteKeyFromUrl();
       setHealth(probedHealth);
       setBackendReachable(reachable);
+      setWakingBackend(false);
       setCheckingBackend(false);
 
       if (reachable) {
@@ -1076,17 +1098,37 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const retryBackendCheck = useCallback(async (): Promise<boolean> => {
     if (endpointConfig.isStaticWithoutBackend) return false;
     setCheckingBackend(true);
+    setWakingBackend(false);
+    const startedAt = Date.now();
     try {
       const h = await http.getHealth(20_000);
       const reachable = h.status === 'ok';
       setHealth(h);
       setBackendReachable(reachable);
       return reachable;
-    } catch {
+    } catch (err) {
+      const elapsed = Date.now() - startedAt;
+      const status = err instanceof ApiClientError ? err.status : 0;
+      const maybeColdStart =
+        elapsed >= 4_000 &&
+        (status === 0 || status === 408 || status === 502 || status === 503 || status === 504);
+      if (maybeColdStart) {
+        setWakingBackend(true);
+        try {
+          const h = await http.getHealth(35_000);
+          const reachable = h.status === 'ok';
+          setHealth(h);
+          setBackendReachable(reachable);
+          return reachable;
+        } catch {
+          // fall through to unreachable
+        }
+      }
       setHealth(null);
       setBackendReachable(false);
       return false;
     } finally {
+      setWakingBackend(false);
       setCheckingBackend(false);
     }
   }, [endpointConfig.isStaticWithoutBackend, http]);
@@ -1590,6 +1632,21 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       if (isSoloMode) return [];
       const { token: authToken } = requireOnlineAuth();
       const res = await http.searchTmdb(authToken, query);
+      return res.results;
+    },
+    [http, isSoloMode, room, token]
+  );
+
+  const searchCatalog = useCallback(
+    async (query: string): Promise<CatalogSearchResult[]> => {
+      const trimmed = query.trim();
+      if (!trimmed) return [];
+      if (isSoloMode) {
+        const { filterQuickSuggestions } = await import('../features/host/quickSuggestions');
+        return filterQuickSuggestions(trimmed);
+      }
+      const { token: authToken } = requireOnlineAuth();
+      const res = await http.searchCatalog(authToken, trimmed);
       return res.results;
     },
     [http, isSoloMode, room, token]
@@ -2386,6 +2443,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       endpointConfig,
       health,
       checkingBackend,
+      wakingBackend,
       backendReachable,
       recentRooms,
       isSoloMode,
@@ -2436,6 +2494,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       addCustomMovie,
       deleteMovie,
       searchTmdb,
+      searchCatalog,
       openVoting,
       revealVoting,
       tiebreakVoting,
@@ -2476,6 +2535,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       endpointConfig,
       health,
       checkingBackend,
+      wakingBackend,
       backendReachable,
       recentRooms,
       isSoloMode,
@@ -2521,6 +2581,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       addCustomMovie,
       deleteMovie,
       searchTmdb,
+      searchCatalog,
       openVoting,
       revealVoting,
       tiebreakVoting,

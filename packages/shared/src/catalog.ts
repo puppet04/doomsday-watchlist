@@ -180,9 +180,9 @@ export const LOKI_KEY_EPISODES: readonly LokiEpisode[] = LOKI_EPISODES.filter(
 );
 
 /**
- * Curated 13-title marathon catalog preparing for Avengers: Doomsday.
- * Total duration: 2,200 min (36h 40min) in full Loki mode; 1,860 min (31h 00min) in short mode.
- * All 13 TMDB poster URLs are live-verified, visually inspected, official spoiler-free pt-BR posters.
+ * Curated 14-title marathon catalog preparing for Avengers: Secret Wars.
+ * Total duration: 2,350 min (39h 10min) in full Loki mode; 2,010 min (33h 30min) in short mode.
+ * All 14 TMDB poster URLs are live-verified, visually inspected, official spoiler-free posters.
  */
 export const DOOMSDAY_CATALOG: readonly MovieItem[] = [
   {
@@ -471,5 +471,27 @@ export const DOOMSDAY_CATALOG: readonly MovieItem[] = [
       accent: '#38bdf8',
     },
     icon: 'f4',
+  },
+  {
+    id: '14',
+    order: '14',
+    title: 'Vingadores: Doomsday',
+    shortTitle: 'DOOMSDAY',
+    year: '2026',
+    minutes: 150,
+    isCustom: false,
+    universe: 'Multiverso / AVT',
+    description:
+      'Confronto multiversal liderado pelo Doutor Destino que prepara o terreno para Guerras Secretas.',
+    tmdbId: 1003596,
+    mediaType: 'movie',
+    posterUrl: 'https://image.tmdb.org/t/p/w500/1zqWkLwC1zLBBBtIWzmkmWeMWnT.jpg',
+    palette: {
+      from: '#052e16',
+      via: '#14532d',
+      to: '#070506',
+      accent: '#2dd4bf',
+    },
+    icon: 'avengers',
   },
 ] as const;

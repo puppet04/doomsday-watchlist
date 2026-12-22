@@ -174,6 +174,35 @@ export const TmdbSearchResponseSchema = z.object({
 });
 export type TmdbSearchResponse = z.infer<typeof TmdbSearchResponseSchema>;
 
+// 3b. GET /api/catalog/search?q=<query or Letterboxd/IMDb/TMDB URL>
+export const CatalogSearchQuerySchema = z.object({
+  q: z.string().trim().min(1).max(200),
+});
+export type CatalogSearchQuery = z.infer<typeof CatalogSearchQuerySchema>;
+
+export const CatalogSearchSourceSchema = z.enum(['tmdb', 'imdb', 'tvmaze']);
+export type CatalogSearchSource = z.infer<typeof CatalogSearchSourceSchema>;
+
+export const CatalogSearchResultSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  originalTitle: z.string().optional(),
+  year: z.string(),
+  minutes: z.number().int().positive().max(2000).nullable(),
+  posterUrl: SafeHttpUrlSchema.nullable(),
+  overview: z.string(),
+  mediaType: MediaTypeSchema,
+  source: CatalogSearchSourceSchema,
+  tmdbId: z.number().int().positive().nullable().optional(),
+  imdbId: z.string().nullable().optional(),
+});
+export type CatalogSearchResult = z.infer<typeof CatalogSearchResultSchema>;
+
+export const CatalogSearchResponseSchema = z.object({
+  results: z.array(CatalogSearchResultSchema),
+});
+export type CatalogSearchResponse = z.infer<typeof CatalogSearchResponseSchema>;
+
 // =============================================================================
 // 4–8. Room Lifecycle & Participant Profile
 // =============================================================================

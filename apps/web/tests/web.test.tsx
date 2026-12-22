@@ -38,7 +38,7 @@ describe('@doomsday/web components & solo engine', () => {
     saveSoloSnapshot(updated);
 
     const loaded = loadSoloSnapshot();
-    expect(loaded.movies).toHaveLength(14);
+    expect(loaded.movies).toHaveLength(15);
 
     const backup = exportSoloBackup(loaded);
     expect(backup.schemaVersion).toBe(1);
@@ -61,7 +61,7 @@ describe('@doomsday/web components & solo engine', () => {
     fireEvent.click(soloBtn);
 
     const cards = await screen.findAllByTestId(/^movie-card-/);
-    expect(cards).toHaveLength(13);
+    expect(cards).toHaveLength(14);
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
 
     localStorage.clear();
@@ -507,21 +507,62 @@ describe('@doomsday/web components & solo engine', () => {
       fireEvent.click(soloBtn);
 
       expect(await screen.findByText(/secret wars countdown/i)).toBeInTheDocument();
-      expect(screen.getByText(/mostrando 13 de 13/i)).toBeInTheDocument();
+      expect(screen.getByText(/mostrando 14 de 14/i)).toBeInTheDocument();
 
       // Open HostPanel -> verify Estreia (17/12/2027)
       fireEvent.click(screen.getByRole('button', { name: /título & data alvo/i }));
       expect(screen.getByRole('button', { name: /estreia \(17\/12\/2027\)/i })).toBeInTheDocument();
 
-      // Search something impossible -> empty state + Limpar filtros restores all 13
+      // Search something impossible -> empty state + Limpar filtros restores all 14
       const search = screen.getByRole('searchbox', { name: /buscar título/i });
       fireEvent.change(search, { target: { value: 'xyznonexistentmovie999' } });
-      expect(screen.getByText(/mostrando 0 de 13/i)).toBeInTheDocument();
+      expect(screen.getByText(/mostrando 0 de 14/i)).toBeInTheDocument();
 
       const clearButtons = screen.getAllByRole('button', { name: /limpar filtros/i });
       expect(clearButtons.length).toBeGreaterThanOrEqual(1);
       fireEvent.click(clearButtons[0]!);
-      expect(screen.getByText(/mostrando 13 de 13/i)).toBeInTheDocument();
+      expect(screen.getByText(/mostrando 14 de 14/i)).toBeInTheDocument();
+    } finally {
+      localStorage.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('migrates legacy Solo snapshot to Secret Wars + #14 Doomsday and supports 1-click quick add in CustomMovieModal', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
+
+    const legacySolo = createInitialSoloSnapshot('Victor');
+    legacySolo.settings.title = 'Maratona Vingadores: Doomsday (Modo Solo)';
+    legacySolo.settings.targetDate = '2026-12-18T00:00:00-03:00';
+    legacySolo.movies = legacySolo.movies.filter((m) => m.id !== '14');
+    legacySolo.watched = { '5': { byParticipantId: 'solo-local-host', byName: 'Victor', at: Date.now() } };
+    localStorage.setItem('doomsday_solo_active_v1', '1');
+    localStorage.setItem('doomsday_solo_room_v1', JSON.stringify(legacySolo));
+
+    try {
+      render(<App />);
+
+      // Migrated snapshot restores 14 titles including Vingadores: Doomsday with Loki still watched
+      const cards = await screen.findAllByTestId(/^movie-card-/);
+      expect(cards).toHaveLength(14);
+      expect(screen.getByTestId('movie-card-14')).toBeInTheDocument();
+      expect(screen.getByText(/secret wars countdown/i)).toBeInTheDocument();
+
+      // Open CustomMovieModal -> smart search & quick suggestions are always visible
+      fireEvent.click(screen.getByRole('button', { name: /\+ filme|adicionar filme/i }));
+      expect(
+        await screen.findByPlaceholderText(/letterboxd\/imdb/i)
+      ).toBeInTheDocument();
+      expect(screen.getByText(/sugestões rápidas \(1 clique\)/i)).toBeInTheDocument();
+      expect(screen.getByText('Homem de Ferro')).toBeInTheDocument();
+
+      // Click Adicionar on first suggestion (Homem-Aranha: Um Novo Dia)
+      const addButtons = screen.getAllByRole('button', { name: /^adicionar$/i });
+      fireEvent.click(addButtons[0]!);
+
+      expect(await screen.findAllByTestId(/^movie-card-/)).toHaveLength(15);
     } finally {
       localStorage.clear();
       vi.unstubAllGlobals();

@@ -23,8 +23,8 @@ import {
 } from '../src/schemas.js';
 
 describe('DOOMSDAY_CATALOG & constants', () => {
-  it('contains all 13 curated titles with sequential canonical IDs, orders, unique TMDB IDs, and schema validity', () => {
-    expect(DOOMSDAY_CATALOG).toHaveLength(13);
+  it('contains all 14 curated titles with sequential canonical IDs, orders, unique TMDB IDs, and schema validity', () => {
+    expect(DOOMSDAY_CATALOG).toHaveLength(14);
 
     const ids = DOOMSDAY_CATALOG.map((movie) => movie.id);
     const orders = DOOMSDAY_CATALOG.map((movie) => movie.order);
@@ -45,6 +45,7 @@ describe('DOOMSDAY_CATALOG & constants', () => {
       '11',
       '12',
       '13',
+      '14',
     ]);
     expect(orders).toEqual([
       '01',
@@ -60,10 +61,11 @@ describe('DOOMSDAY_CATALOG & constants', () => {
       '11',
       '12',
       '13',
+      '14',
     ]);
 
-    expect(new Set(tmdbIds).size).toBe(13);
-    expect(new Set(posterUrls).size).toBe(13);
+    expect(new Set(tmdbIds).size).toBe(14);
+    expect(new Set(posterUrls).size).toBe(14);
 
     for (const movie of DOOMSDAY_CATALOG) {
       expect(() => MovieItemSchema.parse(movie)).not.toThrow();
@@ -91,6 +93,7 @@ describe('DOOMSDAY_CATALOG & constants', () => {
       ['11', 'Capitão América: Admirável Mundo Novo', '2025', 118, 822119, 'movie'],
       ['12', 'Thunderbolts*', '2025', 126, 986056, 'movie'],
       ['13', 'Quarteto Fantástico: Primeiros Passos', '2025', 115, 617126, 'movie'],
+      ['14', 'Vingadores: Doomsday', '2026', 150, 1003596, 'movie'],
     ] as const;
 
     for (let i = 0; i < expectedSummary.length; i += 1) {
@@ -116,7 +119,7 @@ describe('DOOMSDAY_CATALOG & constants', () => {
     );
   });
 
-  it('matches locked marathon runtime totals: 36h 40min (full) and 31h 00min (short)', () => {
+  it('matches locked marathon runtime totals: 39h 10min (full) and 33h 30min (short)', () => {
     const fullTotal = DOOMSDAY_CATALOG.reduce(
       (sum, movie) => sum + getMovieMinutes(movie, 'full'),
       0
@@ -126,10 +129,10 @@ describe('DOOMSDAY_CATALOG & constants', () => {
       0
     );
 
-    expect(fullTotal).toBe(2200);
-    expect(formatDuration(fullTotal)).toBe('36h 40min');
-    expect(shortTotal).toBe(1860);
-    expect(formatDuration(shortTotal)).toBe('31h 00min');
+    expect(fullTotal).toBe(2350);
+    expect(formatDuration(fullTotal)).toBe('39h 10min');
+    expect(shortTotal).toBe(2010);
+    expect(formatDuration(shortTotal)).toBe('33h 30min');
   });
 
   it('defines all 12 Loki episodes with exact 5 prototype key episodes', () => {

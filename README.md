@@ -37,8 +37,8 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 ## Principais Funcionalidades
 
 ### Catálogo, Pôsteres & Progresso
-- **13 títulos curados** (`36h 40min` no total, incluindo filmes e as duas temporadas completas de *Loki*) divididos nos **4 universos da saga**: `Terra-616`, `Terra-10005`, `Terra-828` e `Multiverso / AVT`.
-- **Pôsteres oficiais via TMDB CDN** (`decoding="async"`, dimensões intrínsecas para evitar layout shift) com fallback automático para **13 pôsteres exclusivos em SVG inline**.
+- **14 títulos curados** (`39h 10min` no total, incluindo filmes, *Vingadores: Doomsday* e as duas temporadas completas de *Loki*) divididos nos **4 universos da saga**: `Terra-616`, `Terra-10005`, `Terra-828` e `Multiverso / AVT`.
+- **Pôsteres oficiais via TMDB CDN** (`decoding="async"`, dimensões intrínsecas para evitar layout shift) com fallback automático para **pôsteres exclusivos em SVG inline**.
 - **Controle pessoal vs. grupo:** marcação coletiva (`Assistido`) independente da tag pessoal **`Já vi antes`**, filtros por universo/status com contador (`Mostrando X de Y`) e botão **Limpar filtros**, busca por título e ordenação por nota ou duração.
 
 ### Votação ao Vivo & Watch Party para Call
@@ -52,7 +52,7 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 ### Apresentação, Reviews & Backup
 - **Modo Slides & Host Spotlight:** navegue pelo teclado (`←`, `→`, `ESC`) com opção para o Host apresentar o slide ativo para toda a sala (**"Seguir o Host"** / **"Navegar Livre"**).
 - **Avaliações com proteção de spoiler:** notas de 1 a 5 estrelas, comentários de até 200 caracteres com blur opcional de spoiler, **Pódio da Maratona** (Top filmes e médias por universo) e **Feed da Sala** (últimos 50 eventos em tempo real).
-- **Filmes extras & Backup JSON:** o Host pode adicionar títulos personalizados (URL manual ou busca no TMDB quando configurada), bloquear edições de convidados (`lockProgress`) e **Exportar / Importar Backup JSON** sanitizado.
+- **Busca Inteligente & Filmes Extras:** o Host pode adicionar títulos em 1 clique via sugestões rápidas, busca gratuita integrada (**IMDb + TVMaze + Wikidata pt-BR** e **TMDB** quando configurada) ou **colando links do Letterboxd, IMDb ou TMDB**, além de bloquear edições de convidados (`lockProgress`) e **Exportar / Importar Backup JSON** sanitizado.
 
 ### Performance & Fluidez
 - **Code-splitting sob demanda:** `LiveStreamPanel`, `SlidesView`, `PodiumModal`, `ReviewModal`, `ActivityFeedDrawer`, `CustomMovieModal`, `HostAuthModal` e `canvas-confetti` são carregados apenas quando abertos/usados.

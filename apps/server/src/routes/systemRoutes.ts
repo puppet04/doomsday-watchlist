@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  CatalogSearchQuerySchema,
   DEFAULT_TARGET_DATE,
   DOOMSDAY_CATALOG,
   LOKI_EPISODES,
@@ -7,11 +8,13 @@ import {
 } from '@doomsday/shared';
 import type { ServerConfig } from '../config.js';
 import { AppError } from '../errors.js';
+import { searchCatalogTitles } from '../services/movieSearchService.js';
 import { searchTmdbTitles } from '../services/tmdbService.js';
 import {
   SlidingWindowRateLimiter,
   verifySessionToken,
 } from '../services/authService.js';
+import { getSessionCookie } from '../services/cookieService.js';
 import type { RoomRepository } from '../db/repository.js';
 import type { WsHub } from '../realtime/wsHub.js';
 
@@ -78,6 +81,47 @@ export function registerSystemRoutes(
     }
 
     const results = await searchTmdbTitles(queryParsed.data.q, config.tmdbApiKey);
+    return { results };
+  });
+
+  app.get('/api/catalog/search', async (req) => {
+    const authHeader = req.headers.authorization;
+    const rawToken =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : getSessionCookie(req.headers.cookie);
+
+    if (!rawToken) {
+      throw new AppError('UNAUTHORIZED');
+    }
+    const payload = verifySessionToken(rawToken, config.tokenSecret);
+    if (!payload) {
+      throw new AppError('UNAUTHORIZED');
+    }
+
+    const participant = await repo.getParticipantById(
+      payload.roomCode,
+      payload.participantId,
+      wsHub.getOnlineParticipantIds(payload.roomCode)
+    );
+    if (!participant) {
+      throw new AppError('UNAUTHORIZED');
+    }
+
+    const rateKey = `${payload.roomCode}:${participant.id}`;
+    tmdbLimiter.assertAllowed(rateKey);
+    tmdbLimiter.recordAttempt(rateKey);
+
+    if (!participant.isHost) {
+      throw new AppError('FORBIDDEN_HOST_ONLY');
+    }
+
+    const queryParsed = CatalogSearchQuerySchema.safeParse(req.query);
+    if (!queryParsed.success) {
+      throw new AppError('VALIDATION_ERROR', undefined, queryParsed.error.flatten());
+    }
+
+    const results = await searchCatalogTitles(queryParsed.data.q, config.tmdbApiKey || undefined);
     return { results };
   });
 }

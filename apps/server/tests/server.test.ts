@@ -3,13 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
+import { DEFAULT_TARGET_DATE, DOOMSDAY_CATALOG } from '@doomsday/shared';
 import { buildServer, type BuiltServer } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
+import { createDbAdapter } from '../src/db/adapter.js';
 import {
   SESSION_MAX_AGE_MS,
   signSessionToken,
   verifySessionToken,
 } from '../src/services/authService.js';
+import { parseSearchQueryInput } from '../src/services/movieSearchService.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -980,5 +983,296 @@ describe('@doomsday/server integration', () => {
     ).toBe(true);
     wsH1.close();
     wsH2.close();
+  });
+
+  it('migrates legacy Doomsday rooms to Secret Wars, appends #14, preserves watched progress, and stays idempotent', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-migrate-'));
+    const dbPath = path.join(tmpDir, 'legacy.db');
+    cleanups.push(async () => {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    // Seed legacy room with old title, old target_date, only movies #1..#13 + 1 custom movie, and Loki watched
+    const seedDb = await createDbAdapter({
+      dbMode: 'sqlite',
+      databasePath: dbPath,
+      tursoDatabaseUrl: '',
+      tursoAuthToken: '',
+    });
+    const now = Date.now();
+    await seedDb.execute(
+      `INSERT INTO rooms (
+        code, title, host_pin_hash, version, lock_progress, blind_voting, target_date,
+        loki_mode, voting_status, voting_blind, voting_tied_ids_json,
+        spotlight_active, spotlight_updated_at, invite_key, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        'LEG-1',
+        'Maratona Vingadores: Doomsday',
+        'hash-placeholder',
+        5,
+        0,
+        0,
+        '2026-12-18T00:00:00-03:00',
+        'full',
+        'closed',
+        0,
+        '[]',
+        0,
+        0,
+        'legacy-key',
+        now,
+        now,
+      ]
+    );
+    await seedDb.execute(
+      `INSERT INTO participants (id, room_code, nickname, avatar_color, is_host, last_seen_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ['p-host', 'LEG-1', 'Victor', '#e11d48', 1, now, now]
+    );
+    for (let i = 0; i < 13; i++) {
+      const m = DOOMSDAY_CATALOG[i]!;
+      await seedDb.execute(
+        `INSERT INTO room_movies (
+          room_code, id, order_str, title, short_title, year, minutes, short_minutes,
+          is_loki, is_custom, universe, description, poster_url, tmdb_id, media_type,
+          palette_json, icon, sort_index
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'LEG-1',
+          m.id,
+          m.order,
+          m.title,
+          m.shortTitle,
+          m.year,
+          m.minutes,
+          m.shortMinutes ?? null,
+          m.isLoki ? 1 : 0,
+          0,
+          m.universe,
+          m.description,
+          m.posterUrl ?? null,
+          m.tmdbId ?? null,
+          m.mediaType ?? null,
+          JSON.stringify(m.palette),
+          m.icon,
+          i,
+        ]
+      );
+    }
+    await seedDb.execute(
+      `INSERT INTO room_movies (
+        room_code, id, order_str, title, short_title, year, minutes, short_minutes,
+        is_loki, is_custom, universe, description, poster_url, tmdb_id, media_type,
+        palette_json, icon, sort_index
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        'LEG-1',
+        'custom-1',
+        '14',
+        'Filme Extra',
+        'EXTRA',
+        '2025',
+        100,
+        null,
+        0,
+        1,
+        'Extra / Bônus',
+        '',
+        null,
+        null,
+        null,
+        JSON.stringify({ from: '#000', via: '#111', to: '#222', accent: '#e11d48' }),
+        'custom',
+        13,
+      ]
+    );
+    await seedDb.execute(
+      `INSERT INTO watched_items (room_code, movie_id, by_participant_id, by_name, at)
+       VALUES (?, ?, ?, ?, ?)`,
+      ['LEG-1', '5', 'p-host', 'Victor', now]
+    );
+    await seedDb.close();
+
+    // First restart runs legacy migration
+    const migrated1 = await createDbAdapter({
+      dbMode: 'sqlite',
+      databasePath: dbPath,
+      tursoDatabaseUrl: '',
+      tursoAuthToken: '',
+    });
+    const room1 = await migrated1.queryOne<{ title: string; target_date: string; version: number }>(
+      "SELECT title, target_date, version FROM rooms WHERE code = 'LEG-1'"
+    );
+    expect(room1?.title).toBe('Maratona Vingadores: Secret Wars');
+    expect(room1?.target_date).toBe(DEFAULT_TARGET_DATE);
+    expect(Number(room1?.version)).toBeGreaterThan(5);
+
+    const movies1 = await migrated1.queryAll<{ id: string; sort_index: number; title: string }>(
+      "SELECT id, sort_index, title FROM room_movies WHERE room_code = 'LEG-1' ORDER BY sort_index ASC"
+    );
+    expect(movies1).toHaveLength(15);
+    expect(movies1[13]?.id).toBe('14');
+    expect(movies1[13]?.title).toBe('Vingadores: Doomsday');
+    expect(movies1[14]?.id).toBe('custom-1');
+
+    const watched1 = await migrated1.queryOne<{ movie_id: string }>(
+      "SELECT movie_id FROM watched_items WHERE room_code = 'LEG-1' AND movie_id = '5'"
+    );
+    expect(watched1?.movie_id).toBe('5');
+    const versionAfterFirst = Number(room1?.version);
+    await migrated1.close();
+
+    // Second restart is strictly idempotent (no duplicate row, no extra version bump)
+    const migrated2 = await createDbAdapter({
+      dbMode: 'sqlite',
+      databasePath: dbPath,
+      tursoDatabaseUrl: '',
+      tursoAuthToken: '',
+    });
+    const room2 = await migrated2.queryOne<{ version: number }>(
+      "SELECT version FROM rooms WHERE code = 'LEG-1'"
+    );
+    const movies2 = await migrated2.queryAll<{ id: string }>(
+      "SELECT id FROM room_movies WHERE room_code = 'LEG-1'"
+    );
+    expect(Number(room2?.version)).toBe(versionAfterFirst);
+    expect(movies2).toHaveLength(15);
+    await migrated2.close();
+  });
+
+  it('parses Letterboxd/IMDb/TMDB inputs and protects GET /api/catalog/search (401/403/200)', async () => {
+    expect(parseSearchQueryInput('https://letterboxd.com/film/avengers-doomsday/')).toEqual({
+      kind: 'letterboxd',
+      query: 'avengers doomsday',
+    });
+    expect(parseSearchQueryInput('https://letterboxd.com/film/spider-man-2002/details/')).toEqual({
+      kind: 'letterboxd',
+      query: 'spider man',
+      yearHint: '2002',
+    });
+    expect(parseSearchQueryInput('https://www.imdb.com/title/tt21357150/?ref_=nv_sr')).toEqual({
+      kind: 'imdbId',
+      query: 'tt21357150',
+      imdbId: 'tt21357150',
+    });
+    expect(parseSearchQueryInput('tt0371746')).toEqual({
+      kind: 'imdbId',
+      query: 'tt0371746',
+      imdbId: 'tt0371746',
+    });
+    expect(parseSearchQueryInput('https://www.themoviedb.org/movie/1003596-avengers-doomsday')).toEqual({
+      kind: 'tmdb',
+      query: 'avengers doomsday',
+      mediaType: 'movie',
+      tmdbId: 1003596,
+    });
+    expect(parseSearchQueryInput('Homem de Ferro')).toEqual({
+      kind: 'text',
+      query: 'Homem de Ferro',
+    });
+
+    const { baseUrl } = await startTestServer();
+    const unauth = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/catalog/search?q=Iron+Man'
+    );
+    expect(unauth.status).toBe(401);
+
+    const created = await apiJson<{ token: string }>(baseUrl, 'POST', '/api/rooms', {
+      body: { code: 'CAT-1', nickname: 'HostCat', hostPin: '1234' },
+    });
+    const hostCookie = (created.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const guest = await apiJson<{ token: string }>(baseUrl, 'POST', '/api/rooms/CAT-1/join', {
+      body: { nickname: 'GuestCat' },
+    });
+
+    const guestRes = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/catalog/search?q=Iron+Man',
+      { token: guest.body.token }
+    );
+    expect(guestRes.status).toBe(403);
+    expect(guestRes.body.error.code).toBe('FORBIDDEN_HOST_ONLY');
+
+    // Mock only external catalog provider fetches while passing through local server requests
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr.startsWith('https://v3.sg.media-imdb.com/')) {
+        return new Response(
+          JSON.stringify({
+            d: [
+              {
+                id: 'tt0371746',
+                l: 'Iron Man',
+                y: 2008,
+                q: 'feature',
+                qid: 'movie',
+                s: 'Robert Downey Jr., Gwyneth Paltrow',
+                i: { imageUrl: 'https://m.media-amazon.com/images/M/test.jpg' },
+              },
+              {
+                id: '/best-of/',
+                l: 'Promo skipped',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (urlStr.startsWith('https://api.tvmaze.com/')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (urlStr.startsWith('https://query.wikidata.org/')) {
+        return new Response(
+          JSON.stringify({
+            results: {
+              bindings: [
+                {
+                  imdbId: { value: 'tt0371746' },
+                  duration: { value: '126' },
+                  itemLabel: { value: 'Homem de Ferro', 'xml:lang': 'pt-br' },
+                  itemDescription: { value: 'filme de super-herói de 2008', 'xml:lang': 'pt-br' },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return realFetch(input, init);
+    };
+    cleanups.push(async () => {
+      globalThis.fetch = realFetch;
+    });
+
+    const hostRes = await apiJson<{
+      results: Array<{
+        title: string;
+        year: string;
+        minutes: number | null;
+        imdbId?: string | null;
+        source: string;
+        posterUrl: string | null;
+      }>;
+    }>(baseUrl, 'GET', '/api/catalog/search?q=https://letterboxd.com/film/iron-man-2008/', {
+      cookie: hostCookie,
+    });
+    expect(hostRes.status).toBe(200);
+    expect(hostRes.body.results).toHaveLength(1);
+    expect(hostRes.body.results[0]).toMatchObject({
+      title: 'Homem de Ferro',
+      year: '2008',
+      minutes: 126,
+      imdbId: 'tt0371746',
+      source: 'imdb',
+      posterUrl: 'https://m.media-amazon.com/images/M/test.jpg',
+    });
   });
 });

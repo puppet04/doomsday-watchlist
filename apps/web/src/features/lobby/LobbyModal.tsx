@@ -50,6 +50,7 @@ export function LobbyModal() {
     lobbyPrefillInviteKey,
     closeLobbyModal,
     checkingBackend,
+    wakingBackend,
     backendReachable,
     recentRooms,
     removeRecentRoom,
@@ -191,10 +192,18 @@ export function LobbyModal() {
           />
           {backendReachable
             ? 'Sincronização ao Vivo'
-            : checkingBackend
-              ? 'Conectando ao servidor...'
-              : 'Servidor Indisponível'}
+            : wakingBackend
+              ? 'Acordando servidor (30–50s)...'
+              : checkingBackend
+                ? 'Conectando ao servidor...'
+                : 'Servidor Indisponível'}
         </div>
+        {wakingBackend && (
+          <p className="text-[11px] text-rose-200/90 mb-2">
+            O servidor gratuito hiberna após inatividade e está iniciando agora — aguarde alguns
+            segundos.
+          </p>
+        )}
 
         {/* Render h1 only when no active room Hero is on screen to guarantee strictly single <h1> */}
         {!room ? (

@@ -23,8 +23,8 @@ import { RoomCodeSchema } from '../src/schemas.js';
 
 describe('formatDuration & getMovieMinutes', () => {
   it('formats durations deterministically and safely handles invalid/fractional inputs', () => {
-    expect(formatDuration(2200)).toBe('36h 40min');
-    expect(formatDuration(1860)).toBe('31h 00min');
+    expect(formatDuration(2350)).toBe('39h 10min');
+    expect(formatDuration(2010)).toBe('33h 30min');
     expect(formatDuration(580)).toBe('9h 40min');
     expect(formatDuration(240)).toBe('4h 00min');
     expect(formatDuration(126)).toBe('2h 06min');
@@ -56,18 +56,18 @@ describe('formatDuration & getMovieMinutes', () => {
 });
 
 describe('computeMarathonStats', () => {
-  it('computes exact full (2200m / 36h 40min) and short (1860m / 31h 00min) baselines', () => {
+  it('computes exact full (2350m / 39h 10min) and short (2010m / 33h 30min) baselines', () => {
     const full = computeMarathonStats(DOOMSDAY_CATALOG, {}, 'full', {});
-    expect(full.totalCount).toBe(13);
+    expect(full.totalCount).toBe(14);
     expect(full.watchedCount).toBe(0);
-    expect(full.remainingCount).toBe(13);
-    expect(full.totalMinutes).toBe(2200);
+    expect(full.remainingCount).toBe(14);
+    expect(full.totalMinutes).toBe(2350);
     expect(full.watchedMinutes).toBe(0);
-    expect(full.remainingMinutes).toBe(2200);
+    expect(full.remainingMinutes).toBe(2350);
     expect(full.percent).toBe(0);
-    expect(full.totalDuration).toBe('36h 40min');
+    expect(full.totalDuration).toBe('39h 10min');
     expect(full.watchedDuration).toBe('0h 00min');
-    expect(full.remainingDuration).toBe('36h 40min');
+    expect(full.remainingDuration).toBe('39h 10min');
     expect(full.isComplete).toBe(false);
     expect(full.hasLoki).toBe(true);
     expect(full.isLokiWatched).toBe(false);
@@ -76,8 +76,8 @@ describe('computeMarathonStats', () => {
     expect(full.lokiPartialMinutes).toBe(0);
 
     const short = computeMarathonStats(DOOMSDAY_CATALOG, {}, 'short', {});
-    expect(short.totalMinutes).toBe(1860);
-    expect(short.totalDuration).toBe('31h 00min');
+    expect(short.totalMinutes).toBe(2010);
+    expect(short.totalDuration).toBe('33h 30min');
     expect(short.lokiTotalEpisodes).toBe(5);
   });
 
@@ -150,8 +150,8 @@ describe('computeMarathonStats', () => {
       'full',
       allEpisodes
     );
-    expect(fullStats.watchedCount).toBe(13);
-    expect(fullStats.watchedMinutes).toBe(2200);
+    expect(fullStats.watchedCount).toBe(14);
+    expect(fullStats.watchedMinutes).toBe(2350);
     expect(fullStats.remainingMinutes).toBe(0);
     expect(fullStats.percent).toBe(100);
     expect(fullStats.isComplete).toBe(true);
@@ -164,7 +164,7 @@ describe('computeMarathonStats', () => {
       'short',
       allEpisodes
     );
-    expect(shortStats.watchedMinutes).toBe(1860);
+    expect(shortStats.watchedMinutes).toBe(2010);
     expect(shortStats.remainingMinutes).toBe(0);
     expect(shortStats.percent).toBe(100);
     expect(shortStats.lokiPartialMinutes).toBe(0);
@@ -201,8 +201,8 @@ describe('computeMarathonStats', () => {
       { id: 'custom-1', minutes: 120 },
     ];
     const extendedStats = computeMarathonStats(extended, {}, 'full', {});
-    expect(extendedStats.totalCount).toBe(14);
-    expect(extendedStats.totalMinutes).toBe(2320);
+    expect(extendedStats.totalCount).toBe(15);
+    expect(extendedStats.totalMinutes).toBe(2470);
 
     // Empty movie list
     const empty = computeMarathonStats([], { '1': true }, 'full', { T1E01: true });

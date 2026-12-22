@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { createClient, type Client, type InValue } from '@libsql/client';
+import { DEFAULT_TARGET_DATE, DOOMSDAY_CATALOG } from '@doomsday/shared';
 import type { ServerConfig } from '../config.js';
 import { SCHEMA_STATEMENTS } from './schema.js';
 
@@ -254,5 +255,102 @@ export async function createDbAdapter(config: Pick<ServerConfig, 'dbMode' | 'dat
     }
   }
 
+  await runLegacyMigrations(adapter);
+
   return adapter;
+}
+
+const LEGACY_ROOM_TITLE = 'Maratona Vingadores: Doomsday';
+const NEXT_ROOM_TITLE = 'Maratona Vingadores: Secret Wars';
+const LEGACY_TARGET_DATE = '2026-12-18T00:00:00-03:00';
+
+async function runLegacyMigrations(adapter: DbAdapter): Promise<void> {
+  const now = Date.now();
+
+  // 1. Update legacy default title and countdown date on existing rooms without touching user-customized values.
+  await adapter.execute(
+    `UPDATE rooms
+     SET title = CASE WHEN title = ? THEN ? ELSE title END,
+         target_date = CASE WHEN target_date = ? THEN ? ELSE target_date END,
+         version = version + 1,
+         updated_at = ?
+     WHERE title = ? OR target_date = ?`,
+    [
+      LEGACY_ROOM_TITLE,
+      NEXT_ROOM_TITLE,
+      LEGACY_TARGET_DATE,
+      DEFAULT_TARGET_DATE,
+      now,
+      LEGACY_ROOM_TITLE,
+      LEGACY_TARGET_DATE,
+    ]
+  );
+
+  // 2. Append canonical entry #14 (Vingadores: Doomsday) to existing rooms that have #13 and lack #14.
+  const doomsdayMovie = DOOMSDAY_CATALOG.find((m) => m.id === '14');
+  if (!doomsdayMovie) return;
+
+  const roomsNeedingDoomsday = await adapter.queryAll<{ room_code: string }>(
+    `SELECT DISTINCT r1.room_code
+     FROM room_movies r1
+     WHERE r1.id = '13'
+       AND NOT EXISTS (
+         SELECT 1 FROM room_movies r2
+         WHERE r2.room_code = r1.room_code AND r2.id = '14'
+       )`
+  );
+
+  for (const row of roomsNeedingDoomsday) {
+    await adapter.transaction(async (tx) => {
+      const existing14 = await tx.queryOne<{ id: string }>(
+        "SELECT id FROM room_movies WHERE room_code = ? AND id = '14'",
+        [row.room_code]
+      );
+      if (existing14) return;
+
+      const movie13 = await tx.queryOne<{ sort_index: number }>(
+        "SELECT sort_index FROM room_movies WHERE room_code = ? AND id = '13'",
+        [row.room_code]
+      );
+      const insertIndex = (movie13 ? Number(movie13.sort_index) : 12) + 1;
+
+      await tx.execute(
+        'UPDATE room_movies SET sort_index = sort_index + 1 WHERE room_code = ? AND sort_index >= ?',
+        [row.room_code, insertIndex]
+      );
+
+      await tx.execute(
+        `INSERT OR IGNORE INTO room_movies (
+          room_code, id, order_str, title, short_title, year, minutes, short_minutes,
+          is_loki, is_custom, universe, description, poster_url, tmdb_id, media_type,
+          palette_json, icon, sort_index
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          row.room_code,
+          doomsdayMovie.id,
+          doomsdayMovie.order,
+          doomsdayMovie.title,
+          doomsdayMovie.shortTitle,
+          doomsdayMovie.year,
+          doomsdayMovie.minutes,
+          doomsdayMovie.shortMinutes ?? null,
+          doomsdayMovie.isLoki ? 1 : 0,
+          doomsdayMovie.isCustom ? 1 : 0,
+          doomsdayMovie.universe,
+          doomsdayMovie.description,
+          doomsdayMovie.posterUrl ?? null,
+          doomsdayMovie.tmdbId ?? null,
+          doomsdayMovie.mediaType ?? null,
+          JSON.stringify(doomsdayMovie.palette),
+          doomsdayMovie.icon,
+          insertIndex,
+        ]
+      );
+
+      await tx.execute('UPDATE rooms SET version = version + 1, updated_at = ? WHERE code = ?', [
+        now,
+        row.room_code,
+      ]);
+    });
+  }
 }

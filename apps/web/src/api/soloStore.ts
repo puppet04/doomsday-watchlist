@@ -111,7 +111,46 @@ export function loadSoloSnapshot(): RoomSnapshot {
     if (raw) {
       const parsed = JSON.parse(raw) as RoomSnapshot;
       if (parsed && Array.isArray(parsed.movies) && parsed.movies.length > 0) {
-        return parsed;
+        let changed = false;
+        let next = parsed;
+        if (next.settings?.title === 'Maratona Vingadores: Doomsday (Modo Solo)') {
+          next = {
+            ...next,
+            settings: {
+              ...next.settings,
+              title: 'Maratona Vingadores: Secret Wars (Modo Solo)',
+            },
+          };
+          changed = true;
+        }
+        if (next.settings?.targetDate === '2026-12-18T00:00:00-03:00') {
+          next = {
+            ...next,
+            settings: {
+              ...next.settings,
+              targetDate: DEFAULT_TARGET_DATE,
+            },
+          };
+          changed = true;
+        }
+        const doomsday = DOOMSDAY_CATALOG.find((m) => m.id === '14');
+        const has13 = next.movies.some((m) => m.id === '13');
+        const has14 = next.movies.some((m) => m.id === '14');
+        if (doomsday && has13 && !has14) {
+          const idx13 = next.movies.findIndex((m) => m.id === '13');
+          const nextMovies = [...next.movies];
+          nextMovies.splice(idx13 + 1, 0, { ...doomsday });
+          next = {
+            ...next,
+            version: (next.version ?? 1) + 1,
+            movies: nextMovies,
+          };
+          changed = true;
+        }
+        if (changed) {
+          saveSoloSnapshot(next);
+        }
+        return next;
       }
     }
   } catch {
