@@ -34,6 +34,35 @@ import {
 } from '../services/cookieService.js';
 import { requireHost, requireMember } from './authContext.js';
 
+function isDisallowedRenderPosterHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    lower === 'localhost' ||
+    lower.endsWith('.localhost') ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal') ||
+    lower === '0.0.0.0' ||
+    lower === '::1' ||
+    lower === '::' ||
+    lower.startsWith('fe80:') ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd') ||
+    lower.startsWith('::ffff:')
+  ) {
+    return true;
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  return false;
+}
+
 function assertRenderPosterHostAllowed(
   posterUrl: string | null | undefined,
   isRender: boolean,
@@ -41,13 +70,12 @@ function assertRenderPosterHostAllowed(
 ): void {
   if (!isRender || !posterUrl) return;
   try {
-    const hostname = new URL(posterUrl).hostname.toLowerCase();
-    if (
-      hostname === 'localhost' ||
-      hostname.endsWith('.local') ||
-      hostname.endsWith('.internal')
-    ) {
-      throw new AppError(errCode, 'URL local não permitida em produção.');
+    const parsed = new URL(posterUrl);
+    if (parsed.protocol !== 'https:') {
+      throw new AppError(errCode, 'Em produção, a URL do pôster deve usar HTTPS.');
+    }
+    if (isDisallowedRenderPosterHost(parsed.hostname)) {
+      throw new AppError(errCode, 'URL local ou privada não permitida em produção.');
     }
   } catch (err) {
     if (err instanceof AppError) throw err;

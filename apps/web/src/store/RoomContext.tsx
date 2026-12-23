@@ -582,37 +582,46 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const roomMovies = room?.movies;
+  const roomWatched = room?.watched;
+  const roomLokiMode = room?.lokiMode;
+  const roomLokiEpisodes = room?.lokiEpisodes;
+  const roomSpotlight = room?.spotlight;
+  const roomParticipants = room?.participants;
+
   // Celebrate 100% completion
   useEffect(() => {
-    if (!room) {
+    if (!roomMovies || !roomWatched || !roomLokiMode || !roomLokiEpisodes) {
       prevCompleteRef.current = false;
       return;
     }
     const stats = computeMarathonStats(
-      room.movies,
-      room.watched,
-      room.lokiMode,
-      room.lokiEpisodes
+      roomMovies,
+      roomWatched,
+      roomLokiMode,
+      roomLokiEpisodes
     );
     if (stats.isComplete && !prevCompleteRef.current) {
       triggerConfetti(true);
     }
     prevCompleteRef.current = stats.isComplete;
-  }, [room]);
+  }, [roomMovies, roomWatched, roomLokiMode, roomLokiEpisodes]);
 
   // Apply Spotlight automatically for following guests
   useEffect(() => {
-    if (!room || !room.spotlight.active || !room.spotlight.movieId) return;
-    const currentMe = room.participants.find((p) => p.id === participantId);
+    if (!roomSpotlight?.active || !roomSpotlight.movieId || !roomMovies || !roomParticipants) {
+      return;
+    }
+    const currentMe = roomParticipants.find((p) => p.id === participantId);
     if (currentMe?.isHost) return;
     if (!followingSpotlight) return;
 
-    const idx = room.movies.findIndex((m) => m.id === room.spotlight.movieId);
+    const idx = roomMovies.findIndex((m) => m.id === roomSpotlight.movieId);
     if (idx >= 0) {
       setSlideIndex(idx);
       setViewMode('slides');
     }
-  }, [room, participantId, followingSpotlight]);
+  }, [roomSpotlight, roomMovies, roomParticipants, participantId, followingSpotlight]);
 
   const resyncRoom = useCallback(
     async (roomCode: string, authToken: string) => {
@@ -652,10 +661,10 @@ export function RoomProvider({ children }: { children: ReactNode }) {
             void resyncRoom(current.code, token);
           }
           setRoom((prev) =>
-            prev
+            prev && event.payload.version >= prev.version
               ? {
                   ...prev,
-                  version: Math.max(prev.version, event.payload.version),
+                  version: event.payload.version,
                   settings: event.payload.settings,
                 }
               : prev
@@ -664,10 +673,10 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         }
         case 'movies:updated': {
           setRoom((prev) =>
-            prev
+            prev && event.payload.version >= prev.version
               ? {
                   ...prev,
-                  version: Math.max(prev.version, event.payload.version),
+                  version: event.payload.version,
                   movies: event.payload.movies,
                 }
               : prev
@@ -676,10 +685,10 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         }
         case 'progress:updated': {
           setRoom((prev) =>
-            prev
+            prev && event.payload.version >= prev.version
               ? {
                   ...prev,
-                  version: Math.max(prev.version, event.payload.version),
+                  version: event.payload.version,
                   watched: event.payload.watched,
                   lokiMode: event.payload.lokiMode,
                   lokiEpisodes: event.payload.lokiEpisodes,
@@ -1444,6 +1453,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       if (isSoloMode) {
         updateSoloRoom((prev) => {
           const nextWatched = { ...prev.watched };
+          const nextSeenBefore = { ...prev.seenBefore };
           const currentMe = getSoloMe(prev);
           if (watched) {
             nextWatched[movieId] = {
@@ -1451,11 +1461,19 @@ export function RoomProvider({ children }: { children: ReactNode }) {
               byName: currentMe.nickname,
               at: Date.now(),
             };
+            const currentSet = new Set(nextSeenBefore[movieId] ?? []);
+            currentSet.add(currentMe.id);
+            nextSeenBefore[movieId] = Array.from(currentSet);
           } else {
             delete nextWatched[movieId];
           }
           return recomputeSoloVoting(
-            { ...prev, version: prev.version + 1, watched: nextWatched },
+            {
+              ...prev,
+              version: prev.version + 1,
+              watched: nextWatched,
+              seenBefore: nextSeenBefore,
+            },
             prev.voting.myVotedMovieId
           );
         });
@@ -1467,6 +1485,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       setRoom((prev) => {
         if (!prev) return prev;
         const nextWatched = { ...prev.watched };
+        const nextSeenBefore = watched && myId ? { ...prev.seenBefore } : prev.seenBefore;
         const currentMe = myId ? prev.participants.find((p) => p.id === myId) : undefined;
         if (watched) {
           nextWatched[movieId] = {
@@ -1474,10 +1493,15 @@ export function RoomProvider({ children }: { children: ReactNode }) {
             byName: currentMe?.nickname ?? 'Você',
             at: Date.now(),
           };
+          if (myId) {
+            const currentSet = new Set(nextSeenBefore[movieId] ?? []);
+            currentSet.add(myId);
+            nextSeenBefore[movieId] = Array.from(currentSet);
+          }
         } else {
           delete nextWatched[movieId];
         }
-        return { ...prev, watched: nextWatched };
+        return { ...prev, watched: nextWatched, seenBefore: nextSeenBefore };
       });
       try {
         const res = await http.setWatched(code, authToken, movieId, watched);

@@ -29,16 +29,17 @@ export const TopRoomBar = memo(function TopRoomBar({
   } = useRoom();
   const [hostAuthOpen, setHostAuthOpen] = useState(false);
 
+  const participants = room?.participants;
   const sortedParticipants = useMemo(() => {
-    if (!room) return [];
-    return [...room.participants].sort((a, b) => {
+    if (!participants) return [];
+    return [...participants].sort((a, b) => {
       const aOn = a.online !== false ? 1 : 0;
       const bOn = b.online !== false ? 1 : 0;
       if (bOn !== aOn) return bOn - aOn;
       if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
       return a.nickname.localeCompare(b.nickname);
     });
-  }, [room]);
+  }, [participants]);
 
   if (!room) return null;
 

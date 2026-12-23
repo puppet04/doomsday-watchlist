@@ -1293,4 +1293,170 @@ describe('@doomsday/server integration', () => {
       posterUrl: 'https://m.media-amazon.com/images/M/test.jpg',
     });
   });
+
+  it('enforces catalog search URI/session hardening, 100-movie room cap, and Render poster SSRF/HTTPS rules', async () => {
+    // 1. Malformed percent-encoding must never throw URIError
+    expect(() =>
+      parseSearchQueryInput('https://letterboxd.com/film/%E0%A4%A/')
+    ).not.toThrow();
+    expect(() =>
+      parseSearchQueryInput('https://www.themoviedb.org/movie/123-%ZZ')
+    ).not.toThrow();
+
+    const { baseUrl, srv } = await startTestServer({
+      isRender: true,
+      corsOrigin: 'https://puppet04.github.io',
+    });
+
+    const host = await apiJson<{ token: string }>(baseUrl, 'POST', '/api/rooms', {
+      body: { code: 'SEC-99', nickname: 'HostSec', hostPin: '1234' },
+    });
+    expect(host.status).toBe(201);
+    const hostCookie = (host.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const guest = await apiJson<{ token: string }>(baseUrl, 'POST', '/api/rooms/SEC-99/join', {
+      body: { nickname: 'GuestSec' },
+    });
+    expect(guest.status).toBe(200);
+
+    // 2. Bearer + Cookie mismatch on /api/catalog/search returns 401
+    const mismatchRes = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/catalog/search?q=Avengers',
+      {
+        token: guest.body.token,
+        cookie: hostCookie,
+      }
+    );
+    expect(mismatchRes.status).toBe(401);
+    expect(mismatchRes.body.error.code).toBe('UNAUTHORIZED');
+
+    // Non-Bearer Authorization header rejected
+    const badAuthRes = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'GET',
+      '/api/catalog/search?q=Avengers',
+      {
+        headers: { Authorization: 'Basic abc123' },
+        cookie: hostCookie,
+      }
+    );
+    expect(badAuthRes.status).toBe(401);
+
+    // Malformed percent-encoded URL on /api/catalog/search returns 200 (not 500)
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (
+        urlStr.startsWith('https://v3.sg.media-imdb.com/') ||
+        urlStr.startsWith('https://api.tvmaze.com/') ||
+        urlStr.startsWith('https://query.wikidata.org/')
+      ) {
+        return new Response(JSON.stringify({ d: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return realFetch(input, init);
+    };
+    cleanups.push(async () => {
+      globalThis.fetch = realFetch;
+    });
+    const malformedSearch = await apiJson<{ results: unknown[] }>(
+      baseUrl,
+      'GET',
+      `/api/catalog/search?q=${encodeURIComponent('https://letterboxd.com/film/%E0%A4%A/')}`,
+      { token: host.body.token }
+    );
+    expect(malformedSearch.status).toBe(200);
+
+    // 3. Render poster URL allowlist blocks HTTP and loopback/link-local hosts, accepts HTTPS public hosts
+    for (const badUrl of [
+      'http://127.0.0.1/x.jpg',
+      'https://169.254.169.254/meta.jpg',
+      'http://example.com/a.jpg',
+      'https://10.0.0.1/internal.jpg',
+      'https://[::1]/loop.jpg',
+    ]) {
+      const badPosterRes = await apiJson<{ error: { code: string } }>(
+        baseUrl,
+        'POST',
+        '/api/rooms/SEC-99/movies',
+        {
+          token: guest.body.token,
+          body: {
+            title: 'Bad Poster',
+            year: 2025,
+            minutes: 100,
+            universe: 'Extra / Bônus',
+            posterUrl: badUrl,
+          },
+        }
+      );
+      expect(badPosterRes.status).toBe(400);
+      expect(badPosterRes.body.error.code).toBe('VALIDATION_ERROR');
+    }
+
+    const goodPosterRes = await apiJson<{ movie: { id: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/SEC-99/movies',
+      {
+        token: guest.body.token,
+        body: {
+          title: 'Good Poster',
+          year: 2025,
+          minutes: 100,
+          universe: 'Extra / Bônus',
+          posterUrl: 'https://m.media-amazon.com/images/M/sample.jpg',
+        },
+      }
+    );
+    expect(goodPosterRes.status).toBe(201);
+
+    // 4. Hard cap of 100 movies per room prevents Guest spam / WS bloat DoS
+    const countRow = await srv.db.queryOne<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM room_movies WHERE room_code = ?',
+      ['SEC-99']
+    );
+    const toInsert = 100 - Number(countRow?.cnt ?? 0);
+    for (let i = 0; i < toInsert; i += 1) {
+      await srv.db.execute(
+        `INSERT INTO room_movies (
+          room_code, id, order_str, title, short_title, year, minutes, short_minutes,
+          is_loki, is_custom, universe, description, poster_url, tmdb_id, media_type,
+          palette_json, icon, sort_index
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 1, ?, '', NULL, NULL, NULL, ?, 'custom', ?)`,
+        [
+          'SEC-99',
+          `cap-${i}`,
+          String(i + 16).padStart(2, '0'),
+          `Cap Film ${i}`,
+          `CAP FILM ${i}`,
+          '2025',
+          90,
+          'Extra / Bônus',
+          JSON.stringify({ from: '#4c0519', via: '#160e11', to: '#070506', accent: '#e11d48' }),
+          100 + i,
+        ]
+      );
+    }
+
+    const overflowRes = await apiJson<{ error: { code: string; message: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/SEC-99/movies',
+      {
+        token: guest.body.token,
+        body: {
+          title: 'Movie 101',
+          year: 2025,
+          minutes: 100,
+          universe: 'Extra / Bônus',
+        },
+      }
+    );
+    expect(overflowRes.status).toBe(400);
+    expect(overflowRes.body.error.code).toBe('VALIDATION_ERROR');
+  });
 });

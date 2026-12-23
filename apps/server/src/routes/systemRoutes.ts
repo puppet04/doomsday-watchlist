@@ -86,15 +86,33 @@ export function registerSystemRoutes(
 
   app.get('/api/catalog/search', async (req) => {
     const authHeader = req.headers.authorization;
-    const rawToken =
-      authHeader && authHeader.startsWith('Bearer ')
-        ? authHeader.slice('Bearer '.length).trim()
-        : getSessionCookie(req.headers.cookie);
+    const cookieToken = getSessionCookie(req.headers.cookie);
 
-    if (!rawToken) {
-      throw new AppError('UNAUTHORIZED');
+    let payload: ReturnType<typeof verifySessionToken> = null;
+    if (authHeader !== undefined) {
+      if (!authHeader.startsWith('Bearer ')) {
+        throw new AppError('UNAUTHORIZED');
+      }
+      const bearerToken = authHeader.slice('Bearer '.length).trim();
+      const bearerPayload = verifySessionToken(bearerToken, config.tokenSecret);
+      if (!bearerPayload) {
+        throw new AppError('UNAUTHORIZED');
+      }
+      if (cookieToken) {
+        const cookiePayload = verifySessionToken(cookieToken, config.tokenSecret);
+        if (
+          cookiePayload &&
+          cookiePayload.roomCode === bearerPayload.roomCode &&
+          cookiePayload.participantId !== bearerPayload.participantId
+        ) {
+          throw new AppError('UNAUTHORIZED');
+        }
+      }
+      payload = bearerPayload;
+    } else if (cookieToken) {
+      payload = verifySessionToken(cookieToken, config.tokenSecret);
     }
-    const payload = verifySessionToken(rawToken, config.tokenSecret);
+
     if (!payload) {
       throw new AppError('UNAUTHORIZED');
     }

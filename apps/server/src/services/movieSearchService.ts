@@ -16,7 +16,48 @@ export interface ParsedSearchInput {
 
 const CACHE_TTL_MS = 5 * 60_000;
 const CACHE_MAX_ENTRIES = 100;
+const MAX_EXTERNAL_RESPONSE_BYTES = 512 * 1024;
+const WIKIDATA_TIMEOUT_MS = 2_500;
 const searchCache = new Map<string, { expiresAt: number; results: CatalogSearchResult[] }>();
+
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+async function readJsonWithLimit<T>(res: Response, maxBytes = MAX_EXTERNAL_RESPONSE_BYTES): Promise<T | null> {
+  const contentLength = res.headers.get('content-length');
+  if (contentLength) {
+    const parsedLength = Number.parseInt(contentLength, 10);
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      return null;
+    }
+  }
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) return null;
+    return JSON.parse(text) as T;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const merged = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
+  return JSON.parse(merged.toString('utf8')) as T;
+}
 
 export function parseSearchQueryInput(raw: string): ParsedSearchInput {
   const trimmed = raw.trim();
@@ -54,7 +95,7 @@ export function parseSearchQueryInput(raw: string): ParsedSearchInput {
     if (host === 'letterboxd.com' || host.endsWith('.letterboxd.com')) {
       const match = pathname.match(/\/film\/([^/]+)/i);
       if (match?.[1]) {
-        const rawSlug = decodeURIComponent(match[1]).toLowerCase();
+        const rawSlug = safeDecodeURIComponent(match[1]).toLowerCase();
         const yearMatch = rawSlug.match(/^(.+)-((?:19|20)\d{2})$/);
         const slugPart = yearMatch?.[1] ?? rawSlug;
         const yearHint = yearMatch?.[2];
@@ -85,7 +126,7 @@ export function parseSearchQueryInput(raw: string): ParsedSearchInput {
         const mediaType: MediaType = match[1].toLowerCase() === 'tv' ? 'tv' : 'movie';
         const tmdbId = Number.parseInt(match[2], 10);
         const slug = match[3]
-          ? decodeURIComponent(match[3]).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+          ? safeDecodeURIComponent(match[3]).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
           : '';
         return {
           kind: 'tmdb',
@@ -174,11 +215,13 @@ async function fetchImdbSuggestions(query: string): Promise<CatalogSearchResult[
   const url = `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(query)}.json`;
   const res = await fetch(url, {
     headers: { accept: 'application/json' },
+    redirect: 'error',
     signal: AbortSignal.timeout(6_000),
   });
   if (!res.ok) return [];
 
-  const json = (await res.json()) as { d?: ImdbSuggestItem[] };
+  const json = await readJsonWithLimit<{ d?: ImdbSuggestItem[] }>(res);
+  if (!json) return [];
   const items = Array.isArray(json.d) ? json.d : [];
   const out: CatalogSearchResult[] = [];
 
@@ -228,11 +271,12 @@ async function fetchTvMazeShows(query: string): Promise<CatalogSearchResult[]> {
   const url = `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(query)}`;
   const res = await fetch(url, {
     headers: { accept: 'application/json' },
+    redirect: 'error',
     signal: AbortSignal.timeout(6_000),
   });
   if (!res.ok) return [];
 
-  const rows = (await res.json()) as TvMazeSearchItem[];
+  const rows = await readJsonWithLimit<TvMazeSearchItem[]>(res);
   if (!Array.isArray(rows)) return [];
   const out: CatalogSearchResult[] = [];
 
@@ -304,11 +348,12 @@ LIMIT 30`;
       accept: 'application/sparql-results+json',
       'user-agent': 'SecretWarsWatchlist/1.0 (https://github.com/puppet04/doomsday-watchlist)',
     },
-    signal: AbortSignal.timeout(4_500),
+    redirect: 'error',
+    signal: AbortSignal.timeout(WIKIDATA_TIMEOUT_MS),
   });
   if (!res.ok) return result;
 
-  const data = (await res.json()) as {
+  const data = await readJsonWithLimit<{
     results?: {
       bindings?: Array<{
         imdbId?: { value?: string };
@@ -317,7 +362,8 @@ LIMIT 30`;
         itemDescription?: { value?: string; 'xml:lang'?: string };
       }>;
     };
-  };
+  }>(res);
+  if (!data) return result;
 
   for (const row of data.results?.bindings ?? []) {
     const id = row.imdbId?.value?.trim().toLowerCase();
@@ -361,7 +407,7 @@ export async function searchCatalogTitles(
   const cacheKey = `${parsed.kind}:${parsed.imdbId ?? ''}:${parsed.tmdbId ?? ''}:${parsed.query.toLowerCase()}:${tmdbApiKey ? 'tmdb' : 'free'}`;
   const cached = searchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return cached.results;
+    return cached.results.map((r) => ({ ...r }));
   }
 
   const tasks: Array<Promise<CatalogSearchResult[]>> = [];

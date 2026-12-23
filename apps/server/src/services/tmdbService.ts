@@ -28,11 +28,17 @@ export async function searchTmdbTitles(
 
   const response = await fetch(url, {
     headers: { accept: 'application/json' },
+    redirect: 'error',
     signal: AbortSignal.timeout(8_000),
   });
 
   if (!response.ok) {
     throw new AppError('TMDB_NOT_CONFIGURED', 'Falha ao consultar o TMDB.');
+  }
+
+  const contentLength = response.headers.get('content-length');
+  if (contentLength && Number.parseInt(contentLength, 10) > 512 * 1024) {
+    throw new AppError('TMDB_NOT_CONFIGURED', 'Resposta do TMDB excedeu o limite.');
   }
 
   const data = (await response.json()) as { results?: TmdbApiItem[] };

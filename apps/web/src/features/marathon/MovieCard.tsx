@@ -90,10 +90,6 @@ export const MovieCard = memo(function MovieCard({
     const nextWatched = !isWatched;
     triggerPulse('watched');
     void onToggleWatched(movie.id, nextWatched);
-    // Marking as watched also counts the title in the current user's personal hours automatically
-    if (nextWatched && !iSawBefore) {
-      void onToggleSeenBefore(movie.id, true);
-    }
   };
 
   const handleToggleSeenClick = () => {

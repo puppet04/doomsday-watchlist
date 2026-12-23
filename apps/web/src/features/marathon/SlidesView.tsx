@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import {
   computeAverageRating,
+  computeMovieWatchers,
   formatDuration,
   getMovieMinutes,
   type MovieItem,
@@ -99,6 +100,12 @@ export function SlidesView({ movies }: { movies: MovieItem[] }) {
 
   const watchedEntry = room.watched[currentMovie.id];
   const isWatched = Boolean(watchedEntry);
+  const watchers = computeMovieWatchers(
+    currentMovie.id,
+    room.participants,
+    room.watched,
+    room.seenBefore
+  );
   const isLockedForMe = room.settings.lockProgress && !me?.isHost;
   const reviews = room.reviews[currentMovie.id] ?? [];
   const rating = computeAverageRating(reviews);
@@ -158,14 +165,6 @@ export function SlidesView({ movies }: { movies: MovieItem[] }) {
               {followingSpotlight ? 'Seguir o Host (Ativo)' : 'Navegar Livre'}
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() => setViewMode('grid')}
-            className="px-3 py-1.5 rounded-xl bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700 text-xs font-semibold text-zinc-300 cursor-pointer"
-          >
-            Voltar à Grade
-          </button>
         </div>
       </div>
 
@@ -175,6 +174,7 @@ export function SlidesView({ movies }: { movies: MovieItem[] }) {
           <MoviePoster
             movie={currentMovie}
             watchedEntry={watchedEntry}
+            watchers={watchers}
             isWinner={isWinner}
           />
         </div>
@@ -200,7 +200,7 @@ export function SlidesView({ movies }: { movies: MovieItem[] }) {
           </h2>
 
           <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
-            {currentMovie.description || 'Pré-requisito oficial para Vingadores: Secret Wars.'}
+            {currentMovie.description || 'Título da watchlist colaborativa.'}
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-2">

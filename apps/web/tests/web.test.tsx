@@ -507,8 +507,9 @@ describe('@doomsday/web components & solo engine', () => {
       fireEvent.click(soloBtn);
 
       expect(await screen.findByText(/^watchlist colaborativa$/i)).toBeInTheDocument();
-      expect(screen.getByTestId('hero-add-movie-btn')).toBeInTheDocument();
+      expect(screen.queryByTestId('hero-add-movie-btn')).toBeNull();
       expect(screen.getByTestId('filterbar-add-movie-btn')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /adicionar filme/i })).toHaveLength(1);
       expect(screen.getByText(/horas da galera/i)).toBeInTheDocument();
       expect(screen.getByText(/mostrando 14 de 14/i)).toBeInTheDocument();
 

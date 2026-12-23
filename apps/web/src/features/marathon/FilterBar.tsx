@@ -86,7 +86,7 @@ export const FilterBar = memo(function FilterBar({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-crimson-400 active:scale-95 text-white text-xs font-bold uppercase tracking-wider transition cursor-pointer shadow-sm shadow-rose-950/50"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.75]" />
-              Adicionar Filme
+              Adicionar Filme / Série
             </button>
           )}
 

@@ -1,23 +1,21 @@
 import { memo, useMemo } from 'react';
 import { formatDuration, getMovieMinutes } from '@doomsday/shared';
-import { Film, Plus } from 'lucide-react';
+import { Film } from 'lucide-react';
 import { useRoom } from '../../store/RoomContext';
 
-export const HeroSection = memo(function HeroSection({
-  onOpenAddMovie,
-}: {
-  onOpenAddMovie: () => void;
-}) {
+export const HeroSection = memo(function HeroSection() {
   const { room } = useRoom();
+  const movies = room?.movies;
+  const lokiMode = room?.lokiMode;
 
   const totalDuration = useMemo(() => {
-    if (!room) return '0h 00min';
-    const totalMinutes = room.movies.reduce(
-      (sum, m) => sum + getMovieMinutes(m, room.lokiMode),
+    if (!movies || !lokiMode) return '0h 00min';
+    const totalMinutes = movies.reduce(
+      (sum, m) => sum + getMovieMinutes(m, lokiMode),
       0
     );
     return formatDuration(totalMinutes);
-  }, [room]);
+  }, [movies, lokiMode]);
 
   if (!room) return null;
 
@@ -57,16 +55,6 @@ export const HeroSection = memo(function HeroSection({
             <span className="text-zinc-600">•</span>
             <span className="text-rose-200">{totalDuration}</span>
           </div>
-
-          <button
-            type="button"
-            data-testid="hero-add-movie-btn"
-            onClick={onOpenAddMovie}
-            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-rose-600 hover:bg-crimson-400 active:scale-95 text-white font-display text-base font-bold uppercase tracking-wider shadow-lg shadow-rose-950/60 transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4 stroke-[2.75]" />
-            Adicionar Filme / Série
-          </button>
         </div>
       </div>
     </section>

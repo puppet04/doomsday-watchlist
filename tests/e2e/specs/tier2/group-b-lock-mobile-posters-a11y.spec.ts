@@ -77,10 +77,10 @@ test.describe('Tier 2 — Group B: Progress Lock, 320px Mobile, Countdown Zero-S
     await joinRoomViaUi(mobile.page, { code, nickname: 'MobileGuest', viaDeepLink: true });
     await assertHorizontalOverflowFree(mobile.page);
 
-    // Hero CTA button fits inside 320px width cleanly
-    const heroAddBtn = mobile.page.getByTestId('hero-add-movie-btn');
-    await expect(heroAddBtn).toBeVisible();
-    const box = await heroAddBtn.boundingBox();
+    // Add movie CTA button fits inside 320px width cleanly
+    const addMovieBtn = mobile.page.getByTestId('filterbar-add-movie-btn');
+    await expect(addMovieBtn).toBeVisible();
+    const box = await addMovieBtn.boundingBox();
     expect(box).not.toBeNull();
     if (box) {
       expect(box.x).toBeGreaterThanOrEqual(0);

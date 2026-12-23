@@ -52,7 +52,11 @@ function playSyncChime(frequency = 660, durationSec = 0.12): void {
   }
 }
 
-export const WatchPartyBar = memo(function WatchPartyBar() {
+export const WatchPartyBar = memo(function WatchPartyBar({
+  hostPanelExpanded = false,
+}: {
+  hostPanelExpanded?: boolean;
+} = {}) {
   const {
     room,
     me,
@@ -214,7 +218,7 @@ export const WatchPartyBar = memo(function WatchPartyBar() {
 
             {me?.isHost && (
               <>
-                {!isSoloMode && !isBroadcasting && (
+                {!isSoloMode && !isBroadcasting && (!hostPanelExpanded || anotherHostStreaming) && (
                   <button
                     type="button"
                     onClick={() =>

@@ -115,6 +115,7 @@ export async function buildServer(
     "script-src 'self'",
     "object-src 'none'",
     `img-src ${imgSrc}`,
+    "media-src 'self' blob:",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
     `connect-src ${connectSrc}`,

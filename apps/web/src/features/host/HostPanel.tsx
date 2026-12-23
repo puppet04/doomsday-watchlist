@@ -9,7 +9,6 @@ import {
   KeyRound,
   Lock,
   MonitorPlay,
-  Plus,
   RotateCcw,
   Upload,
 } from 'lucide-react';
@@ -76,10 +75,8 @@ function formatBrasiliaPreview(dateStr: string, timeStr: string): string {
 
 export function HostPanel({
   expanded = true,
-  onOpenAddMovie,
 }: {
   expanded?: boolean;
-  onOpenAddMovie?: () => void;
 }) {
   const {
     room,
@@ -259,7 +256,7 @@ export function HostPanel({
               </span>
             </div>
             <p className="text-xs text-zinc-400">
-              Comande votações, transmissão de tela, trava de progresso, filmes extras e backup da sala.
+              Comande votações, transmissão de tela, trava de progresso e backup da sala.
             </p>
           </div>
         </div>
@@ -367,17 +364,6 @@ export function HostPanel({
               Travar Progresso
               <HelpCircle className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
             </label>
-          )}
-
-          {onOpenAddMovie && (
-            <button
-              type="button"
-              onClick={onOpenAddMovie}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-rose-500/45 text-rose-200 text-xs font-semibold transition cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Adicionar Filme
-            </button>
           )}
 
           <button
@@ -499,7 +485,7 @@ export function HostPanel({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
             <span className="text-[11px] text-rose-200 font-medium">
-              Prévia da contagem: <strong>{formatBrasiliaPreview(targetDatePart, targetTimePart)}</strong>
+              Data alvo salva: <strong>{formatBrasiliaPreview(targetDatePart, targetTimePart)}</strong>
             </span>
 
             <div className="flex flex-wrap items-center gap-2">

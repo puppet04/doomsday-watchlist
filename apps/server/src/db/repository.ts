@@ -1080,16 +1080,23 @@ export class RoomRepository {
         'SELECT COUNT(*) AS cnt FROM room_movies WHERE room_code = ?',
         [roomCode]
       );
-      const orderNum = Number(countRow?.cnt ?? 0) + 1;
+      const currentCount = Number(countRow?.cnt ?? 0);
+      if (currentCount >= 100) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Limite máximo de 100 títulos por sala atingido.'
+        );
+      }
+      const orderNum = currentCount + 1;
       const orderStr = String(orderNum).padStart(2, '0');
       const movieId = `custom-${crypto.randomBytes(4).toString('hex')}`;
       const shortTitle = (input.shortTitle ?? input.title).trim().slice(0, 60).toUpperCase();
       const year = String(input.year);
       const palette = {
-        from: '#064e3b',
-        via: '#0f172a',
-        to: '#050706',
-        accent: '#00e676',
+        from: '#4c0519',
+        via: '#160e11',
+        to: '#070506',
+        accent: '#e11d48',
       };
 
       await tx.execute(
@@ -1217,6 +1224,10 @@ export class RoomRepository {
              by_name = excluded.by_name,
              at = excluded.at`,
           [roomCode, movieId, participant.id, participant.nickname, now]
+        );
+        await tx.execute(
+          `INSERT OR IGNORE INTO seen_before (room_code, movie_id, participant_id) VALUES (?, ?, ?)`,
+          [roomCode, movieId, participant.id]
         );
       } else {
         await tx.execute('DELETE FROM watched_items WHERE room_code = ? AND movie_id = ?', [

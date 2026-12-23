@@ -15,26 +15,36 @@ export const ProgressDashboard = memo(function ProgressDashboard({
 }) {
   const { room, me } = useRoom();
 
+  const movies = room?.movies;
+  const participants = room?.participants;
+  const watched = room?.watched;
+  const seenBefore = room?.seenBefore;
+  const lokiMode = room?.lokiMode;
+  const lokiEpisodes = room?.lokiEpisodes;
+  const myId = me?.id;
+
   const summary = useMemo(() => {
-    if (!room) return null;
+    if (!movies || !participants || !watched || !seenBefore || !lokiMode || !lokiEpisodes) {
+      return null;
+    }
     const groupStats = computeMarathonStats(
-      room.movies,
-      room.watched,
-      room.lokiMode,
-      room.lokiEpisodes
+      movies,
+      watched,
+      lokiMode,
+      lokiEpisodes
     );
     const participantStats = computeParticipantWatchStats(
-      room.movies,
-      room.participants,
-      room.watched,
-      room.seenBefore,
-      room.lokiMode
+      movies,
+      participants,
+      watched,
+      seenBefore,
+      lokiMode
     );
-    const myStats = me
-      ? participantStats.find((p) => p.participantId === me.id) ?? null
+    const myStats = myId
+      ? participantStats.find((p) => p.participantId === myId) ?? null
       : null;
     return { groupStats, participantStats, myStats };
-  }, [room, me]);
+  }, [movies, participants, watched, seenBefore, lokiMode, lokiEpisodes, myId]);
 
   if (!room || !summary) return null;
   const { groupStats, participantStats, myStats } = summary;
