@@ -230,7 +230,7 @@ test.describe('Tier 2 — Group A: Auth, Room Lifecycle, WS Security, XSS & Ephe
     assertNoUncaughtPageErrors(session);
   });
 
-  test('T2-A8: Full 14-endpoint Host-only authorization matrix returns 403 FORBIDDEN_HOST_ONLY for Guest', async ({
+  test('T2-A8: 13-endpoint Host-only authorization matrix returns 403 FORBIDDEN_HOST_ONLY while Guests can add movies', async ({
     api,
   }) => {
     const catalog = await fetchDynamicCatalog(api);
@@ -248,21 +248,20 @@ test.describe('Tier 2 — Group A: Auth, Room Lifecycle, WS Security, XSS & Ephe
     expect(customRes.status).toBe(201);
     const customId = customRes.body.movie.id;
 
+    // Guests CAN add movies collaboratively (DELETE remains Host-only below)
+    const guestAddRes = await guest.api.addMovie(code, {
+      title: 'Guest Collaborative Movie',
+      year: 2025,
+      minutes: 90,
+      universe: 'Extra / Bônus',
+    });
+    expect(guestAddRes.status).toBe(201);
+
     const exportRes = await guest.api.exportRoom(code);
     expect(exportRes.status).toBe(200);
 
     const hostOnlyCalls: Array<{ name: string; run: () => Promise<{ status: number; error?: { code: string } }> }> = [
       { name: 'PATCH /settings', run: () => guest.api.updateSettings(code, { lockProgress: true }) },
-      {
-        name: 'POST /movies',
-        run: () =>
-          guest.api.addMovie(code, {
-            title: 'Guest Injection',
-            year: 2025,
-            minutes: 90,
-            universe: 'Terra-616',
-          }),
-      },
       { name: 'DELETE /movies/:id', run: () => guest.api.deleteMovie(code, customId) },
       { name: 'POST /host/leave', run: () => guest.api.hostLeave(code) },
       { name: 'POST /import', run: () => guest.api.importRoom(code, exportRes.body) },

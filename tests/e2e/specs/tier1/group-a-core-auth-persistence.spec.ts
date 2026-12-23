@@ -215,7 +215,7 @@ test.describe('Tier 1 — Group A: Core Catalog, Lobby, Session, Auth & Resilien
       timeout: 10_000,
     });
     await expect(guest.page.getByRole('tab', { name: /criar sala/i })).toHaveCount(0);
-    await expect(guest.page.getByText('GuestAna')).toBeVisible();
+    await expect(guest.page.getByText('GuestAna').first()).toBeVisible();
 
     // Host reloads (F5) -> retains session & Host crown/controls
     await host.page.reload({ waitUntil: 'domcontentloaded' });

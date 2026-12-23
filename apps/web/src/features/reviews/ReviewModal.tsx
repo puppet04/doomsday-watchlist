@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { computeAverageRating } from '@doomsday/shared';
 import { AlertTriangle, Eye, Star, Trash2 } from 'lucide-react';
 import { Modal } from '../../components/ui/Modal';
@@ -25,6 +25,10 @@ export function ReviewModal() {
   const [hasSpoilers, setHasSpoilers] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
+
+  const handleClose = useCallback(() => {
+    setActiveReviewMovieId(null);
+  }, [setActiveReviewMovieId]);
 
   useEffect(() => {
     if (!activeReviewMovieId) return;
@@ -64,7 +68,7 @@ export function ReviewModal() {
   return (
     <Modal
       open={Boolean(activeReviewMovieId)}
-      onClose={() => setActiveReviewMovieId(null)}
+      onClose={handleClose}
       title={`Avaliações — ${movie.shortTitle}`}
       maxWidthClass="max-w-lg"
     >

@@ -21,15 +21,17 @@ export function Modal({
   hideCloseButton = false,
 }: ModalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
     const prevFocus = document.activeElement as HTMLElement | null;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && onClose) {
+      if (e.key === 'Escape' && onCloseRef.current) {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && containerRef.current) {
@@ -56,16 +58,16 @@ export function Modal({
       window.removeEventListener('keydown', handleKeyDown, true);
       prevFocus?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-4 overflow-y-auto"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && onClose) {
-          onClose();
+        if (e.target === e.currentTarget && onCloseRef.current) {
+          onCloseRef.current();
         }
       }}
     >
@@ -74,7 +76,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`w-full ${maxWidthClass} max-w-full rounded-2xl glass-panel border border-rose-500/35 p-5 sm:p-6 shadow-2xl relative my-auto max-h-[92vh] overflow-y-auto`}
+        className={`modal-enter w-full ${maxWidthClass} max-w-full rounded-2xl glass-panel border border-rose-500/35 p-5 sm:p-6 shadow-2xl relative my-auto max-h-[92vh] overflow-y-auto`}
       >
         <div className="absolute top-0 left-0 right-0 h-1 rounded-t-2xl bg-gradient-to-r from-transparent via-crimson-400 to-transparent" />
         {(title || (onClose && !hideCloseButton)) && (

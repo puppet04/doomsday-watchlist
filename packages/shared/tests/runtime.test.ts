@@ -10,7 +10,9 @@ import {
   computeAverageRating,
   computeCountdown,
   computeMarathonStats,
+  computeMovieWatchers,
   computePacing,
+  computeParticipantWatchStats,
   computePlaybackPositionSec,
   computeVoteStats,
   formatDuration,
@@ -445,5 +447,85 @@ describe('sanitizeRoomCode, generateRoomCode & companion helpers', () => {
     expect(formatTimestampSec(Number.NaN)).toBe('00:00:00');
     expect(formatTimestampSec(2538)).toBe('00:42:18');
     expect(formatTimestampSec(7325.9)).toBe('02:02:05');
+  });
+});
+
+describe('computeMovieWatchers & computeParticipantWatchStats', () => {
+  it('deduplicates watchers across seenBefore and watched, handling missing participants gracefully', () => {
+    const participants = [
+      { id: 'p1', nickname: 'checchia', avatarColor: '#e11d48', isHost: true, online: true },
+      { id: 'p2', nickname: 'Victor', avatarColor: '#38bdf8', isHost: false, online: true },
+      { id: 'p3', nickname: 'Ana', avatarColor: '#a78bfa', isHost: false, online: false },
+    ];
+    const watched = {
+      '1': { byParticipantId: 'p1', byName: 'checchia' },
+      '2': { byParticipantId: 'gone', byName: 'Ghost' },
+    };
+    const seenBefore = {
+      '1': ['p1', 'p2', 'unknown'],
+      '3': ['p3'],
+    };
+
+    expect(computeMovieWatchers('1', participants, watched, seenBefore)).toEqual([
+      { id: 'p1', nickname: 'checchia', avatarColor: '#e11d48' },
+      { id: 'p2', nickname: 'Victor', avatarColor: '#38bdf8' },
+    ]);
+    expect(computeMovieWatchers('2', participants, watched, seenBefore)).toEqual([
+      { id: 'gone', nickname: 'Ghost', avatarColor: '#e11d48' },
+    ]);
+    expect(computeMovieWatchers('4', participants, watched, seenBefore)).toEqual([]);
+  });
+
+  it('calculates per-person watch hours without double counting and sorts by watchedMinutes desc', () => {
+    const movies = [
+      { id: 'm1', minutes: 120 },
+      { id: 'm2', minutes: 60 },
+      { id: 'm3', minutes: 580, shortMinutes: 240, isLoki: true },
+    ];
+    const participants = [
+      { id: 'p1', nickname: 'Victor', avatarColor: '#38bdf8', isHost: false, online: true },
+      { id: 'p2', nickname: 'checchia', avatarColor: '#e11d48', isHost: true, online: true },
+      { id: 'p3', nickname: 'Ana', avatarColor: '#a78bfa', isHost: false, online: false },
+    ];
+    const watched = {
+      m1: { byParticipantId: 'p1', byName: 'Victor' },
+      m3: { byParticipantId: 'p2', byName: 'checchia' },
+    };
+    const seenBefore = {
+      m1: ['p1', 'p2'],
+      m2: ['p2'],
+    };
+
+    const fullStats = computeParticipantWatchStats(movies, participants, watched, seenBefore, 'full');
+    expect(fullStats.map((s) => s.nickname)).toEqual(['checchia', 'Victor', 'Ana']);
+    expect(fullStats[0]).toMatchObject({
+      nickname: 'checchia',
+      watchedCount: 3,
+      totalCount: 3,
+      watchedMinutes: 760,
+      remainingMinutes: 0,
+      watchedDuration: '12h 40min',
+      remainingDuration: '0h 00min',
+      percent: 100,
+    });
+    expect(fullStats[1]).toMatchObject({
+      nickname: 'Victor',
+      watchedCount: 1,
+      watchedMinutes: 120,
+      watchedDuration: '2h 00min',
+      remainingDuration: '10h 40min',
+      percent: 16,
+    });
+    expect(fullStats[2]).toMatchObject({
+      nickname: 'Ana',
+      watchedCount: 0,
+      watchedMinutes: 0,
+      percent: 0,
+    });
+
+    const shortStats = computeParticipantWatchStats(movies, participants, watched, seenBefore, 'short');
+    expect(shortStats[0]?.watchedMinutes).toBe(420);
+    expect(shortStats[0]?.watchedDuration).toBe('7h 00min');
+    expect(shortStats[0]?.percent).toBe(100);
   });
 });

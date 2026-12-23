@@ -21,6 +21,7 @@ interface ClientConnection {
   socket: WebSocket;
   roomCode: string | null;
   participantId: string | null;
+  nickname: string | null;
   authenticated: boolean;
   authTimer: ReturnType<typeof setTimeout>;
   messageQueue: Promise<void>;
@@ -53,6 +54,7 @@ export class WsHub {
       socket,
       roomCode: null,
       participantId: null,
+      nickname: null,
       authenticated: false,
       messageQueue: Promise.resolve(),
       authTimer: setTimeout(() => {
@@ -157,14 +159,19 @@ export class WsHub {
         }
         this.reactionBuckets.set(key, recent);
 
-        const participant = await this.repo.getParticipantById(
-          roomCode,
-          participantId,
-          this.getOnlineParticipantIds(roomCode)
-        );
-        if (!participant) {
-          this.sendError(conn.socket, 'UNAUTHORIZED');
-          return;
+        let senderName = conn.nickname;
+        if (!senderName) {
+          const participant = await this.repo.getParticipantById(
+            roomCode,
+            participantId,
+            this.getOnlineParticipantIds(roomCode)
+          );
+          if (!participant) {
+            this.sendError(conn.socket, 'UNAUTHORIZED');
+            return;
+          }
+          senderName = participant.nickname;
+          conn.nickname = senderName;
         }
 
         this.broadcastToRoom(roomCode, {
@@ -172,8 +179,8 @@ export class WsHub {
           payload: {
             id: crypto.randomUUID(),
             emoji: event.payload.emoji,
-            byParticipantId: participant.id,
-            byName: participant.nickname,
+            byParticipantId: participantId,
+            byName: senderName,
             at: now,
           },
         });
@@ -442,6 +449,7 @@ export class WsHub {
     conn.authenticated = true;
     conn.roomCode = roomCode;
     conn.participantId = participant.id;
+    conn.nickname = participant.nickname;
 
     let set = this.roomSockets.get(roomCode);
     if (!set) {
@@ -484,6 +492,16 @@ export class WsHub {
     }
 
     await this.broadcastPresence(roomCode);
+  }
+
+  updateParticipantNickname(roomCode: string, participantId: string, nickname: string): void {
+    const set = this.roomSockets.get(roomCode);
+    if (!set) return;
+    for (const conn of set) {
+      if (conn.participantId === participantId) {
+        conn.nickname = nickname;
+      }
+    }
   }
 
   private detachFromCurrentRoom(conn: ClientConnection): void {

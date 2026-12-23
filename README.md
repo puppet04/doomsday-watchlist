@@ -39,7 +39,7 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 ### Catálogo, Pôsteres & Progresso
 - **14 títulos curados** (`39h 10min` no total, incluindo filmes, *Vingadores: Doomsday* e as duas temporadas completas de *Loki*) divididos nos **4 universos da saga**: `Terra-616`, `Terra-10005`, `Terra-828` e `Multiverso / AVT`.
 - **Pôsteres oficiais via TMDB CDN** (`decoding="async"`, dimensões intrínsecas para evitar layout shift) com fallback automático para **pôsteres exclusivos em SVG inline**.
-- **Controle pessoal vs. grupo:** marcação coletiva (`Assistido`) independente da tag pessoal **`Já vi antes`**, filtros por universo/status com contador (`Mostrando X de Y`) e botão **Limpar filtros**, busca por título e ordenação por nota ou duração.
+- **Controle pessoal vs. grupo:** cada filme mostra **todos que marcaram como visto**, painel compacto **Horas da Galera** (total de horas e progresso individual filtrável por amigo) e ausência de prazo fixo para maratonar no ritmo do grupo.
 
 ### Votação ao Vivo & Watch Party para Call
 - **Votação atômica em tempo real:** voto único alternável (votar, trocar ou retirar voto) apenas em filmes ainda pendentes.
@@ -47,12 +47,12 @@ Você não precisa criar conta nem instalar nada para assistir com seus amigos:
 - **Roleta de desempate sincronizada:** sorteio animado ou escolha manual do Host com celebração em confete.
 - **Watch Party sincronizada:** lista de presença ao vivo com coroa do Host (`♛`), check de prontidão (**"🍿 Tô pronto!"**), contagem regressiva **`3, 2, 1, PLAY!`** compensada pelo relógio do servidor com aviso sonoro (Web Audio API com `AudioContext` reutilizado), timer compartilhado e botão **"Pedir Pausa ⏸"**.
 - **Transmissão de Tela ao Vivo (WebRTC P2P):** o Host pode compartilhar a aba ou janela do filme direto no player do site em **Full HD (`1080p30`/`1080p60`)**, áudio estéreo Opus, tela cheia com reações flutuantes para Host e espectadores (até **6 espectadores simultâneos** em modo P2P gratuito) e guia rápido anti-tela preta para streamings com DRM.
-- **Reações flutuantes ao vivo:** 7 emojis (`🔥 🤯 😂 😭 👏 🍿 💚`) com limite anti-spam (`5 / 3s`) e botão para silenciar.
+- **Reações flutuantes ao vivo:** 7 emojis (`🔥 🤯 😂 😭 👏 🍿 💚`) com disparo local instantâneo, broadcast WebSocket sem espera de banco, limite anti-spam (`5 / 3s`) e botão para silenciar.
 
 ### Apresentação, Reviews & Backup
 - **Modo Slides & Host Spotlight:** navegue pelo teclado (`←`, `→`, `ESC`) com opção para o Host apresentar o slide ativo para toda a sala (**"Seguir o Host"** / **"Navegar Livre"**).
 - **Avaliações com proteção de spoiler:** notas de 1 a 5 estrelas, comentários de até 200 caracteres com blur opcional de spoiler, **Pódio da Maratona** (Top filmes e médias por universo) e **Feed da Sala** (últimos 50 eventos em tempo real).
-- **Busca Inteligente & Filmes Extras:** o Host pode adicionar títulos em 1 clique via sugestões rápidas, busca gratuita integrada (**IMDb + TVMaze + Wikidata pt-BR** e **TMDB** quando configurada) ou **colando links do Letterboxd, IMDb ou TMDB**, além de bloquear edições de convidados (`lockProgress`) e **Exportar / Importar Backup JSON** sanitizado.
+- **Busca Inteligente & Filmes Extras para todos:** **qualquer participante** pode clicar em **Adicionar Filme** no topo ou nos filtros e buscar por nome ou **colar links do Letterboxd, IMDb ou TMDB** (puxando capa, ano e duração automaticamente via **IMDb + TVMaze + Wikidata pt-BR** e **TMDB** quando configurada), com sugestões rápidas em 1 clique. O Host mantém o controle de remoção, trava opcional (`lockProgress`) e **Exportar / Importar Backup JSON** sanitizado.
 
 ### Performance & Fluidez
 - **Code-splitting sob demanda:** `LiveStreamPanel`, `SlidesView`, `PodiumModal`, `ReviewModal`, `ActivityFeedDrawer`, `CustomMovieModal`, `HostAuthModal` e `canvas-confetti` são carregados apenas quando abertos/usados.

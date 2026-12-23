@@ -73,16 +73,6 @@
   overflow: hidden;
 }
 
-.poster-grain::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 0);
-  background-size: 16px 16px;
-  opacity: 0.2;
-  pointer-events: none;
-}
-
 .movie-card-cv {
   contain: layout style;
 }
@@ -92,7 +82,6 @@
     transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.2s ease,
     box-shadow 0.2s ease;
-  will-change: transform;
 }
 .card-doom:hover {
   transform: translateY(-4px);
@@ -114,21 +103,121 @@
   animation: pulseDoom 2.2s infinite;
 }
 
+@keyframes stampPop {
+  0% {
+    opacity: 0;
+    transform: scale(1.45) rotate(-14deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(0.94) rotate(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-6deg);
+  }
+}
+
+.stamp-pop {
+  animation: stampPop 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes scrimFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.watched-scrim-in {
+  animation: scrimFadeIn 180ms ease-out forwards;
+}
+
+@keyframes checkPop {
+  0% {
+    transform: scale(0.7);
+  }
+  55% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.check-pop {
+  animation: checkPop 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes cardPulseWatched {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.015);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.card-pulse-watched {
+  animation: cardPulseWatched 260ms ease-out;
+}
+
+@keyframes modalEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-enter {
+  animation: modalEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes btnPop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.28);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.btn-pop {
+  animation: btnPop 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @keyframes floatReaction {
   0% {
     opacity: 0;
-    transform: translateY(18px) scale(0.75);
+    transform: translate3d(0, 18px, 0) scale(0.7);
   }
-  15% {
+  14% {
     opacity: 1;
-    transform: translateY(-10px) scale(1.08);
+    transform: translate3d(10px, -8vh, 0) scale(1.12);
   }
-  80% {
-    opacity: 0.95;
+  42% {
+    opacity: 1;
+    transform: translate3d(-12px, -28vh, 0) scale(1.02);
+  }
+  75% {
+    opacity: 0.92;
+    transform: translate3d(14px, -50vh, 0) scale(0.98);
   }
   100% {
     opacity: 0;
-    transform: translateY(-140px) scale(1);
+    transform: translate3d(-6px, -68vh, 0) scale(0.9);
   }
 }
 
@@ -139,7 +228,13 @@
 @media (prefers-reduced-motion: reduce) {
   .pulse-doom,
   .reaction-float,
-  .card-doom {
+  .card-doom,
+  .stamp-pop,
+  .watched-scrim-in,
+  .check-pop,
+  .card-pulse-watched,
+  .modal-enter,
+  .btn-pop {
     animation: none !important;
     transition: none !important;
   }

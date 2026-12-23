@@ -112,10 +112,6 @@ export function registerSystemRoutes(
     tmdbLimiter.assertAllowed(rateKey);
     tmdbLimiter.recordAttempt(rateKey);
 
-    if (!participant.isHost) {
-      throw new AppError('FORBIDDEN_HOST_ONLY');
-    }
-
     const queryParsed = CatalogSearchQuerySchema.safeParse(req.query);
     if (!queryParsed.success) {
       throw new AppError('VALIDATION_ERROR', undefined, queryParsed.error.flatten());

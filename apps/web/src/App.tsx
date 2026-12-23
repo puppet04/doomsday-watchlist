@@ -1,13 +1,14 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import {
+  CURATED_UNIVERSES,
   computeAverageRating,
+  computeMovieWatchers,
   getMovieMinutes,
   type StatusFilterId,
 } from '@doomsday/shared';
 import { RotateCcw } from 'lucide-react';
 import { ToastStack } from './components/ui/ToastStack';
 import { TopRoomBar } from './features/header/TopRoomBar';
-import { HostPanel } from './features/host/HostPanel';
 import { LobbyModal } from './features/lobby/LobbyModal';
 import { FilterBar, type SortOrder } from './features/marathon/FilterBar';
 import { HeroSection } from './features/marathon/HeroSection';
@@ -37,37 +38,60 @@ const ActivityFeedDrawer = lazy(() =>
     default: m.ActivityFeedDrawer,
   }))
 );
+const CustomMovieModal = lazy(() =>
+  import('./features/host/CustomMovieModal').then((m) => ({
+    default: m.CustomMovieModal,
+  }))
+);
+const HostPanel = lazy(() =>
+  import('./features/host/HostPanel').then((m) => ({
+    default: m.HostPanel,
+  }))
+);
 
 function WatchlistAppShell() {
   const {
     bootstrapping,
     room,
+    me,
+    tiebreakAnimation,
     viewMode,
     activeReviewMovieId,
+    setActiveReviewMovieId,
     streamState,
     streamSetupOpen,
     isBroadcasting,
     isWatchingStream,
     lobbyOpen,
+    toggleWatched,
+    toggleSeenBefore,
+    castVote,
+    removeVote,
+    startWatchSession,
+    deleteMovie,
   } = useRoom();
 
   const [universeFilter, setUniverseFilter] = useState<string>('Todos');
   const [statusFilter, setStatusFilter] = useState<StatusFilterId>('all');
+  const [selectedWatcherId, setSelectedWatcherId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOrder>('order');
   const [podiumOpen, setPodiumOpen] = useState(false);
   const [feedOpen, setFeedOpen] = useState(false);
+  const [addMovieOpen, setAddMovieOpen] = useState(false);
   const [hostPanelExpanded, setHostPanelExpanded] = useState(true);
 
   const hasActiveFilters =
     universeFilter !== 'Todos' ||
     statusFilter !== 'all' ||
+    selectedWatcherId !== null ||
     searchQuery.trim().length > 0 ||
     sortBy !== 'order';
 
   const handleClearFilters = useCallback(() => {
     setUniverseFilter('Todos');
     setStatusFilter('all');
+    setSelectedWatcherId(null);
     setSearchQuery('');
     setSortBy('order');
   }, []);
@@ -75,6 +99,39 @@ function WatchlistAppShell() {
   const handleOpenPodium = useCallback(() => setPodiumOpen(true), []);
   const handleToggleFeed = useCallback(() => setFeedOpen((v) => !v), []);
   const handleToggleHostPanel = useCallback(() => setHostPanelExpanded((v) => !v), []);
+  const handleOpenAddMovie = useCallback(() => setAddMovieOpen(true), []);
+  const handleCloseAddMovie = useCallback(() => setAddMovieOpen(false), []);
+  const handleClearWatcher = useCallback(() => setSelectedWatcherId(null), []);
+
+  const availableUniverses = useMemo(() => {
+    if (!room) return ['Todos', ...CURATED_UNIVERSES];
+    const present = new Set(room.movies.map((m) => m.universe));
+    const ordered: string[] = ['Todos'];
+    for (const u of ['Multiverso / AVT', 'Terra-616', 'Terra-10005', 'Terra-828']) {
+      if (present.has(u)) {
+        ordered.push(u);
+        present.delete(u);
+      }
+    }
+    for (const u of Array.from(present).sort((a, b) => a.localeCompare(b, 'pt-BR'))) {
+      ordered.push(u);
+    }
+    return ordered;
+  }, [room]);
+
+  const selectedWatcherName = useMemo(() => {
+    if (!room || !selectedWatcherId) return null;
+    return room.participants.find((p) => p.id === selectedWatcherId)?.nickname ?? null;
+  }, [room, selectedWatcherId]);
+
+  const watchersByMovie = useMemo(() => {
+    const map: Record<string, ReturnType<typeof computeMovieWatchers>> = {};
+    if (!room) return map;
+    for (const m of room.movies) {
+      map[m.id] = computeMovieWatchers(m.id, room.participants, room.watched, room.seenBefore);
+    }
+    return map;
+  }, [room]);
 
   const filteredMovies = useMemo(() => {
     if (!room) return [];
@@ -85,6 +142,11 @@ function WatchlistAppShell() {
       const isWatched = Boolean(room.watched[m.id]);
       if (statusFilter === 'watched' && !isWatched) return false;
       if (statusFilter === 'pending' && isWatched) return false;
+      if (selectedWatcherId) {
+        const seenList = room.seenBefore[m.id] ?? [];
+        const markedBy = room.watched[m.id]?.byParticipantId === selectedWatcherId;
+        if (!seenList.includes(selectedWatcherId) && !markedBy) return false;
+      }
       if (normalizedSearch) {
         const hay = `${m.title} ${m.shortTitle} ${m.universe} ${m.description}`.toLowerCase();
         if (!hay.includes(normalizedSearch)) return false;
@@ -107,7 +169,18 @@ function WatchlistAppShell() {
       const avgB = computeAverageRating(room.reviews[b.id]).average;
       return avgB - avgA;
     });
-  }, [room, universeFilter, statusFilter, searchQuery, sortBy]);
+  }, [room, universeFilter, statusFilter, selectedWatcherId, searchQuery, sortBy]);
+
+  const votingTalliesByMovie = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!room) return map;
+    if (!room.voting.blind || room.voting.status === 'revealed') {
+      for (const t of room.voting.tallies ?? []) {
+        map.set(t.movieId, t.count);
+      }
+    }
+    return map;
+  }, [room]);
 
   const shouldMountStreamPanel = Boolean(
     streamSetupOpen || streamState?.active || isBroadcasting || isWatchingStream
@@ -132,18 +205,26 @@ function WatchlistAppShell() {
             hostPanelExpanded={hostPanelExpanded}
             onToggleHostPanel={handleToggleHostPanel}
           />
-          <HostPanel expanded={hostPanelExpanded} />
+          {me?.isHost && hostPanelExpanded && (
+            <Suspense fallback={null}>
+              <HostPanel expanded={hostPanelExpanded} onOpenAddMovie={handleOpenAddMovie} />
+            </Suspense>
+          )}
           {shouldMountStreamPanel && (
             <Suspense fallback={null}>
               <LiveStreamPanel />
             </Suspense>
           )}
           <WatchPartyBar />
-          <HeroSection />
-          <ProgressDashboard />
+          <HeroSection onOpenAddMovie={handleOpenAddMovie} />
+          <ProgressDashboard
+            selectedWatcherId={selectedWatcherId}
+            onSelectWatcher={setSelectedWatcherId}
+          />
           <VotingBanner />
           <FloatingReactions />
           <FilterBar
+            availableUniverses={availableUniverses}
             universeFilter={universeFilter}
             onUniverseChange={setUniverseFilter}
             statusFilter={statusFilter}
@@ -156,6 +237,9 @@ function WatchlistAppShell() {
             totalCount={room.movies.length}
             hasActiveFilters={hasActiveFilters}
             onClearFilters={handleClearFilters}
+            onOpenAddMovie={handleOpenAddMovie}
+            selectedWatcherName={selectedWatcherName}
+            onClearWatcher={handleClearWatcher}
           />
 
           {viewMode === 'slides' ? (
@@ -184,12 +268,48 @@ function WatchlistAppShell() {
             </div>
           ) : (
             <section
-              aria-label="Lista de Filmes da Maratona"
+              aria-label="Lista de Filmes da Watchlist"
               className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
             >
-              {filteredMovies.map((movie) => (
-                <MovieCard key={movie.id} movie={movie} />
-              ))}
+              {filteredMovies.map((movie) => {
+                const seenList = room.seenBefore[movie.id] ?? [];
+                const reviews = room.reviews[movie.id] ?? [];
+                const rating = computeAverageRating(reviews);
+                const isVotingOpen = room.voting.status === 'open';
+                const isLockedForMe = room.settings.lockProgress && !me?.isHost;
+
+                return (
+                  <MovieCard
+                    key={movie.id}
+                    movie={movie}
+                    watchedEntry={room.watched[movie.id]}
+                    watchers={watchersByMovie[movie.id] ?? []}
+                    iSawBefore={me ? seenList.includes(me.id) : false}
+                    seenCount={seenList.length}
+                    isLockedForMe={isLockedForMe}
+                    ratingAverage={rating.average}
+                    ratingCount={rating.count}
+                    reviewCount={reviews.length}
+                    isVotingOpen={isVotingOpen}
+                    myVote={room.voting.myVotedMovieId === movie.id}
+                    isWinner={
+                      room.voting.status === 'revealed' &&
+                      room.voting.winnerMovieId === movie.id
+                    }
+                    isTieHighlight={tiebreakAnimation?.activeMovieId === movie.id}
+                    tallyCount={votingTalliesByMovie.get(movie.id) ?? 0}
+                    isHost={Boolean(me?.isHost)}
+                    lokiMode={room.lokiMode}
+                    onToggleWatched={toggleWatched}
+                    onToggleSeenBefore={toggleSeenBefore}
+                    onCastVote={castVote}
+                    onRemoveVote={removeVote}
+                    onStartWatchSession={startWatchSession}
+                    onDeleteMovie={deleteMovie}
+                    onOpenReview={setActiveReviewMovieId}
+                  />
+                );
+              })}
             </section>
           )}
         </main>
@@ -198,9 +318,7 @@ function WatchlistAppShell() {
       )}
 
       <footer className="mt-10 border-t border-zinc-800/80 py-5 px-4 text-center text-xs text-zinc-500 space-y-1">
-        <p>
-          Maratona Vingadores: Secret Wars • Sala Colaborativa ao Vivo
-        </p>
+        <p>Maratona Vingadores: Secret Wars • Watchlist Colaborativa ao Vivo</p>
         <p>
           Pôsteres oficiais fornecidos via{' '}
           <a
@@ -216,6 +334,11 @@ function WatchlistAppShell() {
       </footer>
 
       {lobbyOpen && <LobbyModal />}
+      {addMovieOpen && (
+        <Suspense fallback={null}>
+          <CustomMovieModal open={addMovieOpen} onClose={handleCloseAddMovie} />
+        </Suspense>
+      )}
       {activeReviewMovieId && (
         <Suspense fallback={null}>
           <ReviewModal />

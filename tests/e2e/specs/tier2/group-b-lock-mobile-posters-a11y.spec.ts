@@ -77,10 +77,10 @@ test.describe('Tier 2 — Group B: Progress Lock, 320px Mobile, Countdown Zero-S
     await joinRoomViaUi(mobile.page, { code, nickname: 'MobileGuest', viaDeepLink: true });
     await assertHorizontalOverflowFree(mobile.page);
 
-    // Countdown labels / tiles fit inside 320px width cleanly
-    const countdownLabel = mobile.page.getByText(/dias/i).first();
-    await expect(countdownLabel).toBeVisible();
-    const box = await countdownLabel.boundingBox();
+    // Hero CTA button fits inside 320px width cleanly
+    const heroAddBtn = mobile.page.getByTestId('hero-add-movie-btn');
+    await expect(heroAddBtn).toBeVisible();
+    const box = await heroAddBtn.boundingBox();
     expect(box).not.toBeNull();
     if (box) {
       expect(box.x).toBeGreaterThanOrEqual(0);
@@ -95,7 +95,7 @@ test.describe('Tier 2 — Group B: Progress Lock, 320px Mobile, Countdown Zero-S
     assertNoUncaughtPageErrors(mobile);
   });
 
-  test('T2-B3: Post-release past targetDate renders celebratory countdown zero-state with zero negative numbers', async ({
+  test('T2-B3: Room with past targetDate renders cleanly with zero negative numbers and full catalog hours', async ({
     api,
     multiBrowser,
   }) => {
@@ -107,11 +107,11 @@ test.describe('Tier 2 — Group B: Progress Lock, 320px Mobile, Countdown Zero-S
     const session = await multiBrowser.createSession({ stubTmdbImages: true });
     await joinRoomViaUi(session.page, { code, nickname: 'PastViewer', viaDeepLink: true });
 
-    // Confirm zero negative countdown figures anywhere on the hero/page
+    // Confirm zero negative figures anywhere on the hero/page and valid hours shown
     const bodyText = await session.page.locator('body').innerText();
     expect(bodyText).not.toMatch(/-\d+\s*(d|dias|h|horas|m|min|s|seg)/i);
     await expect(
-      session.page.getByText(/estreou|chegou|hoje|lan[cç]ado|doomsday.*chegou|00/i).first(),
+      session.page.getByText(/39h\s*10min/i).first(),
     ).toBeVisible();
 
     assertNoUncaughtPageErrors(session);

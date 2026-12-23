@@ -605,3 +605,162 @@ export function formatTimestampSec(totalSeconds: number): string {
     String(seconds).padStart(2, '0'),
   ].join(':');
 }
+
+export interface MovieWatcher {
+  id: string;
+  nickname: string;
+  avatarColor: string;
+}
+
+export interface ParticipantLike {
+  id: string;
+  nickname: string;
+  avatarColor: string;
+  isHost?: boolean;
+  online?: boolean;
+}
+
+export interface WatchedEntryLike {
+  byParticipantId: string;
+  byName: string;
+}
+
+export interface ParticipantWatchStats {
+  participantId: string;
+  nickname: string;
+  avatarColor: string;
+  isHost: boolean;
+  online: boolean;
+  watchedCount: number;
+  totalCount: number;
+  watchedMinutes: number;
+  totalMinutes: number;
+  remainingMinutes: number;
+  watchedDuration: string;
+  remainingDuration: string;
+  percent: number;
+  watchedMovieIds: string[];
+}
+
+export function computeMovieWatchers(
+  movieId: string,
+  participants: readonly ParticipantLike[],
+  watched: Record<string, WatchedEntryLike | undefined> | null | undefined,
+  seenBefore: Record<string, string[] | undefined> | null | undefined
+): MovieWatcher[] {
+  const byId = new Map<string, ParticipantLike>();
+  for (const p of participants) {
+    byId.set(p.id, p);
+  }
+
+  const seenIds = new Set<string>();
+  const out: MovieWatcher[] = [];
+
+  const seenList =
+    seenBefore && Object.hasOwn(seenBefore, movieId) ? seenBefore[movieId] : undefined;
+  if (Array.isArray(seenList)) {
+    for (const pid of seenList) {
+      if (!pid || seenIds.has(pid)) continue;
+      seenIds.add(pid);
+      const p = byId.get(pid);
+      if (p) {
+        out.push({ id: p.id, nickname: p.nickname, avatarColor: p.avatarColor });
+      }
+    }
+  }
+
+  const entry = watched && Object.hasOwn(watched, movieId) ? watched[movieId] : undefined;
+  if (entry && entry.byParticipantId && !seenIds.has(entry.byParticipantId)) {
+    seenIds.add(entry.byParticipantId);
+    const p = byId.get(entry.byParticipantId);
+    out.push({
+      id: entry.byParticipantId,
+      nickname: p?.nickname ?? entry.byName,
+      avatarColor: p?.avatarColor ?? '#e11d48',
+    });
+  } else if (entry && !entry.byParticipantId && entry.byName) {
+    const key = `legacy:${entry.byName}`;
+    if (!seenIds.has(key)) {
+      seenIds.add(key);
+      out.push({
+        id: key,
+        nickname: entry.byName,
+        avatarColor: '#e11d48',
+      });
+    }
+  }
+
+  return out;
+}
+
+export function computeParticipantWatchStats(
+  movies: readonly RuntimeMovieLike[],
+  participants: readonly ParticipantLike[],
+  watched: Record<string, WatchedEntryLike | undefined> | null | undefined,
+  seenBefore: Record<string, string[] | undefined> | null | undefined,
+  lokiMode: LokiMode
+): ParticipantWatchStats[] {
+  const movieMinutesList = movies.map((m) => ({
+    id: m.id,
+    minutes: getMovieMinutes(m, lokiMode),
+  }));
+  const totalCount = movieMinutesList.length;
+  const totalMinutes = movieMinutesList.reduce((acc, m) => acc + m.minutes, 0);
+
+  const stats = participants.map<ParticipantWatchStats>((p) => {
+    let watchedCount = 0;
+    let watchedMinutes = 0;
+    const watchedMovieIds: string[] = [];
+
+    for (const m of movieMinutesList) {
+      const seenList =
+        seenBefore && Object.hasOwn(seenBefore, m.id) ? seenBefore[m.id] : undefined;
+      const inSeen = Array.isArray(seenList) && seenList.includes(p.id);
+      const entry = watched && Object.hasOwn(watched, m.id) ? watched[m.id] : undefined;
+      const isMarkedBy = Boolean(entry && entry.byParticipantId === p.id);
+
+      if (inSeen || isMarkedBy) {
+        watchedCount += 1;
+        watchedMinutes += m.minutes;
+        watchedMovieIds.push(m.id);
+      }
+    }
+
+    const clampedWatched = Math.min(totalMinutes, watchedMinutes);
+    const remainingMinutes = Math.max(0, totalMinutes - clampedWatched);
+    let percent = 0;
+    if (totalMinutes > 0) {
+      if (remainingMinutes === 0) {
+        percent = 100;
+      } else {
+        percent = Math.min(99, Math.round((clampedWatched / totalMinutes) * 100));
+      }
+    }
+
+    return {
+      participantId: p.id,
+      nickname: p.nickname,
+      avatarColor: p.avatarColor,
+      isHost: Boolean(p.isHost),
+      online: p.online !== false,
+      watchedCount,
+      totalCount,
+      watchedMinutes: clampedWatched,
+      totalMinutes,
+      remainingMinutes,
+      watchedDuration: formatDuration(clampedWatched),
+      remainingDuration: formatDuration(remainingMinutes),
+      percent,
+      watchedMovieIds,
+    };
+  });
+
+  stats.sort((a, b) => {
+    if (b.watchedMinutes !== a.watchedMinutes) return b.watchedMinutes - a.watchedMinutes;
+    if (b.watchedCount !== a.watchedCount) return b.watchedCount - a.watchedCount;
+    return a.nickname.localeCompare(b.nickname, 'pt-BR');
+  });
+
+  return stats;
+}
+

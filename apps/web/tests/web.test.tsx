@@ -506,11 +506,14 @@ describe('@doomsday/web components & solo engine', () => {
       });
       fireEvent.click(soloBtn);
 
-      expect(await screen.findByText(/secret wars countdown/i)).toBeInTheDocument();
+      expect(await screen.findByText(/^watchlist colaborativa$/i)).toBeInTheDocument();
+      expect(screen.getByTestId('hero-add-movie-btn')).toBeInTheDocument();
+      expect(screen.getByTestId('filterbar-add-movie-btn')).toBeInTheDocument();
+      expect(screen.getByText(/horas da galera/i)).toBeInTheDocument();
       expect(screen.getByText(/mostrando 14 de 14/i)).toBeInTheDocument();
 
       // Open HostPanel -> verify Estreia (17/12/2027)
-      fireEvent.click(screen.getByRole('button', { name: /título & data alvo/i }));
+      fireEvent.click(await screen.findByRole('button', { name: /título & data alvo/i }));
       expect(screen.getByRole('button', { name: /estreia \(17\/12\/2027\)/i })).toBeInTheDocument();
 
       // Search something impossible -> empty state + Limpar filtros restores all 14
@@ -548,10 +551,10 @@ describe('@doomsday/web components & solo engine', () => {
       const cards = await screen.findAllByTestId(/^movie-card-/);
       expect(cards).toHaveLength(14);
       expect(screen.getByTestId('movie-card-14')).toBeInTheDocument();
-      expect(screen.getByText(/secret wars countdown/i)).toBeInTheDocument();
+      expect(screen.getByText(/^watchlist colaborativa$/i)).toBeInTheDocument();
 
-      // Open CustomMovieModal -> smart search & quick suggestions are always visible
-      fireEvent.click(screen.getByRole('button', { name: /\+ filme|adicionar filme/i }));
+      // Open CustomMovieModal from FilterBar button -> smart search & quick suggestions visible
+      fireEvent.click(screen.getByTestId('filterbar-add-movie-btn'));
       expect(
         await screen.findByPlaceholderText(/letterboxd\/imdb/i)
       ).toBeInTheDocument();
@@ -563,6 +566,59 @@ describe('@doomsday/web components & solo engine', () => {
       fireEvent.click(addButtons[0]!);
 
       expect(await screen.findAllByTestId(/^movie-card-/)).toHaveLength(15);
+    } finally {
+      localStorage.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps focus inside ReviewModal textarea while typing multiple characters & shows all watchers + per-person hours', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
+
+    const snap = createInitialSoloSnapshot('checchia');
+    snap.participants.push({
+      id: 'friend-2',
+      nickname: 'Victor',
+      avatarColor: '#38bdf8',
+      isHost: false,
+      online: true,
+      lastSeenAt: Date.now(),
+    });
+    snap.watched = {
+      '5': { byParticipantId: 'solo-local-host', byName: 'checchia', at: Date.now() },
+    };
+    snap.seenBefore = {
+      '5': ['solo-local-host', 'friend-2'],
+    };
+    localStorage.setItem('doomsday_solo_active_v1', '1');
+    localStorage.setItem('doomsday_solo_room_v1', JSON.stringify(snap));
+
+    try {
+      render(<App />);
+      await screen.findByTestId('movie-card-5');
+
+      // Both watchers appear on the card chip strip and per-person hours dashboard shows 9h 40min for each
+      const watchersStrip = screen.getByTestId('watchers-list-5');
+      expect(watchersStrip).toHaveTextContent('checchia');
+      expect(watchersStrip).toHaveTextContent('Victor');
+      expect(screen.getByTestId('watcher-stat-solo-local-host')).toHaveTextContent('9h 40min');
+      expect(screen.getByTestId('watcher-stat-friend-2')).toHaveTextContent('9h 40min');
+
+      // Open ReviewModal and type consecutive characters verifying focus never drops
+      fireEvent.click(screen.getByTestId('review-btn-5'));
+      const textarea = (await screen.findByPlaceholderText(
+        /o que achou desse filme/i
+      )) as HTMLTextAreaElement;
+      textarea.focus();
+      expect(document.activeElement).toBe(textarea);
+
+      for (const nextVal of ['m', 'mu', 'mui', 'muit', 'muito bom!']) {
+        fireEvent.change(textarea, { target: { value: nextVal } });
+        expect(document.activeElement).toBe(textarea);
+        expect(textarea.value).toBe(nextVal);
+      }
     } finally {
       localStorage.clear();
       vi.unstubAllGlobals();

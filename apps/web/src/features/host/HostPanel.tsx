@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -15,10 +15,6 @@ import {
 } from 'lucide-react';
 import { DEFAULT_TARGET_DATE } from '@doomsday/shared';
 import { useRoom } from '../../store/RoomContext';
-
-const CustomMovieModal = lazy(() =>
-  import('./CustomMovieModal').then((m) => ({ default: m.CustomMovieModal }))
-);
 
 function getDefaultDateParts(): { date: string; time: string } {
   const direct = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(DEFAULT_TARGET_DATE);
@@ -78,7 +74,13 @@ function formatBrasiliaPreview(dateStr: string, timeStr: string): string {
   return `${datePretty} às ${safeTime} (Horário de Brasília)`;
 }
 
-export function HostPanel({ expanded = true }: { expanded?: boolean }) {
+export function HostPanel({
+  expanded = true,
+  onOpenAddMovie,
+}: {
+  expanded?: boolean;
+  onOpenAddMovie?: () => void;
+}) {
   const {
     room,
     me,
@@ -103,7 +105,6 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
   const defaultParts = getDefaultDateParts();
   const [blindChoice, setBlindChoice] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [addMovieOpen, setAddMovieOpen] = useState(false);
   const [showDateConfig, setShowDateConfig] = useState(false);
   const [targetDatePart, setTargetDatePart] = useState(defaultParts.date);
   const [targetTimePart, setTargetTimePart] = useState(defaultParts.time);
@@ -368,14 +369,16 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
             </label>
           )}
 
-          <button
-            type="button"
-            onClick={() => setAddMovieOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-rose-500/45 text-rose-200 text-xs font-semibold transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Adicionar Filme
-          </button>
+          {onOpenAddMovie && (
+            <button
+              type="button"
+              onClick={onOpenAddMovie}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-950 hover:bg-obsidian-700 border border-rose-500/45 text-rose-200 text-xs font-semibold transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Adicionar Filme
+            </button>
+          )}
 
           <button
             type="button"
@@ -523,11 +526,6 @@ export function HostPanel({ expanded = true }: { expanded?: boolean }) {
         </div>
       )}
 
-      {addMovieOpen && (
-        <Suspense fallback={null}>
-          <CustomMovieModal open={addMovieOpen} onClose={() => setAddMovieOpen(false)} />
-        </Suspense>
-      )}
     </section>
   );
 }

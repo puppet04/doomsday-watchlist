@@ -87,7 +87,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     const session = await multiBrowser.createSession({ stubTmdbImages: true });
     await joinRoomViaUi(session.page, { code, nickname: 'ViewerLoki', viaDeepLink: true });
 
-    await expect(session.page.getByText(/39h\s*10m/i)).toBeVisible();
+    await expect(session.page.getByText(/39h\s*10m/i).first()).toBeVisible();
     const progressBar = session.page.getByRole('progressbar').first();
     await expect(progressBar).toBeVisible();
     expect(await progressBar.getAttribute('aria-valuemin')).toBe('0');
@@ -237,7 +237,7 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     await joinRoomViaUi(session.page, { code, nickname: 'GuestSlides', viaDeepLink: true });
 
     const slidesToggle = session.page
-      .getByRole('button', { name: /slides|apresenta[cç][aã]o/i })
+      .getByRole('button', { name: /^slides$|^apresenta[cç][aã]o$/i })
       .first();
     await expect(slidesToggle).toBeVisible();
     await slidesToggle.click();
@@ -334,8 +334,8 @@ test.describe('Tier 1 — Group B: Shared Progress, Loki 12/5, Filters, Slides, 
     expect(evt.payload.settings.title).toBe(customTitle);
 
     await expect(session.page.getByText(customTitle).first()).toBeVisible();
-    // Verify active countdown displays non-negative days/hours labels and zero negative digits
-    await expect(session.page.getByText(/dias/i).first()).toBeVisible();
+    // Hero displays collaborative watchlist badge and catalog duration without negative digits
+    await expect(session.page.getByText(/watchlist colaborativa/i).first()).toBeVisible();
     const heroText = await session.page.locator('header, section, main').first().innerText();
     expect(heroText).not.toMatch(/-\d+\s*(d|dias|h|horas|min|seg)/i);
 

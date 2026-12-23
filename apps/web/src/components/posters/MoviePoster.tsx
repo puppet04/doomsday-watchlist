@@ -1,10 +1,11 @@
 import { memo, useEffect, useState } from 'react';
-import type { MovieItem, WatchedEntry } from '@doomsday/shared';
+import type { MovieItem, MovieWatcher, WatchedEntry } from '@doomsday/shared';
 import { PosterFallbackSvg } from './PosterFallbackSvg';
 
 interface MoviePosterProps {
   movie: MovieItem;
   watchedEntry?: WatchedEntry;
+  watchers?: readonly MovieWatcher[];
   isWinner?: boolean;
   isTieCandidate?: boolean;
   className?: string;
@@ -13,6 +14,7 @@ interface MoviePosterProps {
 export const MoviePoster = memo(function MoviePoster({
   movie,
   watchedEntry,
+  watchers = [],
   isWinner = false,
   isTieCandidate = false,
   className = '',
@@ -24,10 +26,13 @@ export const MoviePoster = memo(function MoviePoster({
   }, [movie.posterUrl, movie.id]);
 
   const showImg = Boolean(movie.posterUrl) && !imgFailed;
+  const visibleWatchers = watchers.slice(0, 3);
+  const overflowCount = Math.max(0, watchers.length - visibleWatchers.length);
+  const allNamesTooltip = watchers.map((w) => w.nickname).join(', ');
 
   return (
     <div
-      className={`poster-frame poster-grain rounded-xl border border-white/10 bg-obsidian-950 select-none ${
+      className={`poster-frame rounded-xl border border-white/10 bg-obsidian-950 select-none ${
         isTieCandidate ? 'ring-2 ring-crimson-400 pulse-doom' : ''
       } ${className}`}
     >
@@ -75,15 +80,44 @@ export const MoviePoster = memo(function MoviePoster({
         </div>
       )}
 
-      {/* Watched Stamp Overlay */}
+      {/* Watched Stamp Overlay with all watchers */}
       {watchedEntry && (
-        <div className="absolute inset-0 z-20 bg-obsidian-950/80 flex flex-col items-center justify-center p-3 text-center">
-          <div className="px-3.5 py-1 rounded-lg bg-rose-600/25 border-2 border-crimson-400 text-rose-100 font-display text-lg font-bold tracking-[0.2em] uppercase -rotate-6 shadow-xl">
+        <div className="watched-scrim-in absolute inset-0 z-20 bg-obsidian-950/78 flex flex-col items-center justify-center p-3 text-center">
+          <div className="stamp-pop px-3.5 py-1 rounded-lg bg-rose-600/25 border-2 border-crimson-400 text-rose-100 font-display text-lg font-bold tracking-[0.2em] uppercase -rotate-6 shadow-xl">
             ✓ ASSISTIDO
           </div>
-          <span className="mt-2 text-[11px] font-medium text-zinc-200 bg-black/75 px-2.5 py-0.5 rounded-full max-w-full truncate">
-            por {watchedEntry.byName}
-          </span>
+
+          {watchers.length > 0 ? (
+            <div
+              className="mt-2.5 flex flex-wrap items-center justify-center gap-1 max-w-full"
+              title={allNamesTooltip}
+            >
+              {visibleWatchers.map((w) => (
+                <span
+                  key={w.id}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-100 bg-black/80 border border-white/10 px-2 py-0.5 rounded-full max-w-[115px]"
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: w.avatarColor }}
+                  />
+                  <span className="truncate">{w.nickname}</span>
+                </span>
+              ))}
+              {overflowCount > 0 && (
+                <span
+                  className="text-[10px] font-bold text-rose-200 bg-black/85 border border-rose-500/40 px-2 py-0.5 rounded-full"
+                  title={allNamesTooltip}
+                >
+                  +{overflowCount}
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="mt-2 text-[11px] font-medium text-zinc-200 bg-black/75 px-2.5 py-0.5 rounded-full max-w-full truncate">
+              por {watchedEntry.byName}
+            </span>
+          )}
         </div>
       )}
 

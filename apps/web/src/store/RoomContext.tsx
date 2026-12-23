@@ -497,6 +497,9 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   participantIdRef.current = participantId;
   const roomRef = useRef(room);
   roomRef.current = room;
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  const pendingLocalReactionsRef = useRef<Array<{ emoji: string; at: number }>>([]);
   const prevCompleteRef = useRef(false);
   const spotlightQueueRef = useRef<Promise<void>>(Promise.resolve());
   const spotlightSeqRef = useRef(0);
@@ -780,6 +783,19 @@ export function RoomProvider({ children }: { children: ReactNode }) {
           return;
         }
         case 'reaction:burst': {
+          const now = Date.now();
+          pendingLocalReactionsRef.current = pendingLocalReactionsRef.current.filter(
+            (r) => now - r.at < 4_000
+          );
+          if (event.payload.byParticipantId === participantIdRef.current) {
+            const matchIdx = pendingLocalReactionsRef.current.findIndex(
+              (r) => r.emoji === event.payload.emoji
+            );
+            if (matchIdx >= 0) {
+              pendingLocalReactionsRef.current.splice(matchIdx, 1);
+              return;
+            }
+          }
           spawnFloatingReaction(
             event.payload.emoji,
             event.payload.byName,
@@ -1341,12 +1357,14 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const requireOnlineAuth = (): { code: string; token: string } => {
-    if (!room || !token) {
+  const requireOnlineAuth = useCallback((): { code: string; token: string } => {
+    const code = roomRef.current?.code;
+    const tok = tokenRef.current;
+    if (!code || !tok) {
       throw new Error('Sem sessão ativa');
     }
-    return { code: room.code, token };
-  };
+    return { code, token: tok };
+  }, []);
 
   const hostAuth = useCallback(
     async (pin: string) => {
@@ -1368,7 +1386,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       }
       showToast('Modo Host ativado!', 'success');
     },
-    [http, isSoloMode, room, showToast, token]
+    [http, isSoloMode, requireOnlineAuth, showToast]
   );
 
   const hostLeave = useCallback(async () => {
@@ -1392,7 +1410,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       );
     }
     showToast('Você saiu do Modo Host.', 'info');
-  }, [http, isSoloMode, room, showToast, token]);
+  }, [http, isSoloMode, requireOnlineAuth, showToast]);
 
   const updateSettings = useCallback(
     async (patch: UpdateSettingsRequest) => {
@@ -1418,7 +1436,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       );
       showToast('Configurações da sala atualizadas!', 'success');
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, showToast, updateSoloRoom]
   );
 
   const toggleWatched = useCallback(
@@ -1481,7 +1499,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         );
       }
     },
-    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, resyncRoom, showToast, updateSoloRoom]
   );
 
   const toggleSeenBefore = useCallback(
@@ -1530,7 +1548,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Erro ao atualizar.', 'error');
       }
     },
-    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, resyncRoom, showToast, updateSoloRoom]
   );
 
   const updateLoki = useCallback(
@@ -1572,7 +1590,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         );
       }
     },
-    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, resyncRoom, showToast, updateSoloRoom]
   );
 
   const addCustomMovie = useCallback(
@@ -1597,7 +1615,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       );
       showToast(`"${res.movie.title}" adicionado à maratona!`, 'success');
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, showToast, updateSoloRoom]
   );
 
   const deleteMovie = useCallback(
@@ -1624,7 +1642,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       );
       showToast('Título removido.', 'info');
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, showToast, updateSoloRoom]
   );
 
   const searchTmdb = useCallback(
@@ -1634,7 +1652,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       const res = await http.searchTmdb(authToken, query);
       return res.results;
     },
-    [http, isSoloMode, room, token]
+    [http, isSoloMode, requireOnlineAuth]
   );
 
   const searchCatalog = useCallback(
@@ -1649,7 +1667,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       const res = await http.searchCatalog(authToken, trimmed);
       return res.results;
     },
-    [http, isSoloMode, room, token]
+    [http, isSoloMode, requireOnlineAuth]
   );
 
   const openVoting = useCallback(
@@ -1684,7 +1702,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         'success'
       );
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, showToast, updateSoloRoom]
   );
 
   const revealVoting = useCallback(async () => {
@@ -1719,7 +1737,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     if (res.voting.winnerMovieId) {
       triggerConfetti(false);
     }
-  }, [http, isSoloMode, room, token, updateSoloRoom]);
+  }, [http, isSoloMode, requireOnlineAuth, updateSoloRoom]);
 
   const tiebreakVoting = useCallback(
     async (input: { mode: 'random' } | { mode: 'manual'; movieId: string }) => {
@@ -1737,7 +1755,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       );
       runTiebreakAnimation(res.candidates, res.winnerMovieId);
     },
-    [http, isSoloMode, room, runTiebreakAnimation, token]
+    [http, isSoloMode, requireOnlineAuth, runTiebreakAnimation]
   );
 
   const resetVoting = useCallback(async () => {
@@ -1772,7 +1790,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         : prev
     );
     showToast('Votação zerada.', 'info');
-  }, [http, isSoloMode, room, showToast, token, updateSoloRoom]);
+  }, [http, isSoloMode, requireOnlineAuth, showToast, updateSoloRoom]);
 
   const castVote = useCallback(
     async (movieId: string) => {
@@ -1857,7 +1875,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Erro ao registrar voto.', 'error');
       }
     },
-    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, resyncRoom, showToast, updateSoloRoom]
   );
 
   const removeVote = useCallback(async () => {
@@ -1920,7 +1938,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       void resyncRoom(code, authToken);
       showToast(err instanceof Error ? err.message : 'Erro ao remover voto.', 'error');
     }
-  }, [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]);
+  }, [http, isSoloMode, requireOnlineAuth, resyncRoom, showToast, updateSoloRoom]);
 
   const startWatchSession = useCallback(
     async (movieId: string) => {
@@ -1958,7 +1976,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
           : prev
       );
     },
-    [http, isSoloMode, room, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, updateSoloRoom]
   );
 
   const setWatchReady = useCallback(
@@ -2013,7 +2031,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Erro ao atualizar prontidão.', 'error');
       }
     },
-    [http, isSoloMode, resyncRoom, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, resyncRoom, showToast, updateSoloRoom]
   );
 
   const startWatchCountdown = useCallback(
@@ -2052,7 +2070,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
           : prev
       );
     },
-    [http, isSoloMode, room, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, updateSoloRoom]
   );
 
   const controlWatchPlayback = useCallback(
@@ -2101,13 +2119,13 @@ export function RoomProvider({ children }: { children: ReactNode }) {
           : prev
       );
     },
-    [http, isSoloMode, room, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, updateSoloRoom]
   );
 
   const finishWatchSession = useCallback(
     async (opts: { markWatched?: boolean; promptReviews?: boolean }) => {
       if (isSoloMode) {
-        const movieId = room?.watchSession?.movieId;
+        const movieId = roomRef.current?.watchSession?.movieId;
         if (movieId && opts.markWatched) {
           await toggleWatched(movieId, true);
         }
@@ -2117,7 +2135,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         }
         return;
       }
-      const movieId = room?.watchSession?.movieId;
+      const movieId = roomRef.current?.watchSession?.movieId;
       const { code, token: authToken } = requireOnlineAuth();
       const res = await http.finishWatchSession(code, authToken, opts);
       setPauseRequestNotice(null);
@@ -2137,7 +2155,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         setActiveReviewMovieId(movieId);
       }
     },
-    [http, isSoloMode, resyncRoom, room, toggleWatched, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, resyncRoom, toggleWatched, updateSoloRoom]
   );
 
   const sendPauseRequest = useCallback(
@@ -2156,10 +2174,21 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 
   const sendReaction = useCallback(
     (emoji: ReactionEmoji) => {
+      if (reactionsMutedRef.current) {
+        reactionsMutedRef.current = false;
+        setReactionsMuted(false);
+      }
+      const myName =
+        (participantIdRef.current
+          ? roomRef.current?.participants.find((p) => p.id === participantIdRef.current)?.nickname
+          : undefined) ?? 'Você';
+      const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      spawnFloatingReaction(emoji, myName, localId);
       if (isSoloMode) {
-        spawnFloatingReaction(emoji, 'Você', `${Date.now()}-${Math.random()}`);
         return;
       }
+      pendingLocalReactionsRef.current.push({ emoji, at: Date.now() });
+      wsRef.current?.reconnectNow();
       wsRef.current?.send({
         type: 'reaction:send',
         payload: { emoji },
@@ -2220,7 +2249,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       spotlightQueueRef.current = run;
       return run;
     },
-    [http, isSoloMode, participantId, room, token, updateSoloRoom]
+    [http, isSoloMode, participantId, requireOnlineAuth, updateSoloRoom]
   );
 
   const upsertReview = useCallback(
@@ -2269,7 +2298,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       );
       showToast('Avaliação publicada!', 'success');
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, showToast, updateSoloRoom]
   );
 
   const deleteReview = useCallback(
@@ -2307,7 +2336,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       );
       showToast('Avaliação removida.', 'info');
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, showToast, updateSoloRoom]
   );
 
   const fetchPodium = useCallback(async (): Promise<PodiumResponse> => {
@@ -2316,7 +2345,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     }
     const { code, token: authToken } = requireOnlineAuth();
     return http.getPodium(code, authToken);
-  }, [http, isSoloMode, room, token]);
+  }, [http, isSoloMode, requireOnlineAuth]);
 
   const exportBackup = useCallback(async (): Promise<RoomBackupPayload> => {
     if (isSoloMode) {
@@ -2324,7 +2353,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     }
     const { code, token: authToken } = requireOnlineAuth();
     return http.exportRoom(code, authToken);
-  }, [http, isSoloMode, room, token]);
+  }, [http, isSoloMode, requireOnlineAuth]);
 
   const importBackup = useCallback(
     async (backup: unknown) => {
@@ -2364,7 +2393,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       setRoom(res.room);
       showToast('Backup da sala restaurado com sucesso!', 'success');
     },
-    [http, isSoloMode, room, showToast, token, updateSoloRoom]
+    [http, isSoloMode, requireOnlineAuth, showToast, updateSoloRoom]
   );
 
   const startScreenShare = useCallback(

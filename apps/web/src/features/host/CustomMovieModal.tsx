@@ -40,7 +40,25 @@ function inferUniverse(item: CatalogSearchResult): string {
   if (text.includes('loki') || text.includes('multivers')) {
     return 'Multiverso / AVT';
   }
-  return CURATED_UNIVERSES[0];
+  if (
+    text.includes('vingador') ||
+    text.includes('avengers') ||
+    text.includes('homem-aranha') ||
+    text.includes('spider-man') ||
+    text.includes('homem de ferro') ||
+    text.includes('iron man') ||
+    text.includes('demolidor') ||
+    text.includes('daredevil') ||
+    text.includes('wanda') ||
+    text.includes('guardi') ||
+    text.includes('guardians') ||
+    text.includes('capitão') ||
+    text.includes('thor') ||
+    text.includes('pantera')
+  ) {
+    return CURATED_UNIVERSES[0];
+  }
+  return 'Extra / Bônus';
 }
 
 function isLinkQuery(raw: string): boolean {
@@ -261,7 +279,7 @@ export function CustomMovieModal({
       <div className="space-y-4">
         {/* Smart search bar (plain text + Letterboxd/IMDb/TMDB links) */}
         <form onSubmit={handleSearchSubmit} className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <label
               htmlFor="catalog-search-input"
               className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-300"
@@ -274,6 +292,10 @@ export function CustomMovieModal({
               Letterboxd • IMDb • TMDB
             </span>
           </div>
+          <p className="text-[11px] text-zinc-400">
+            Digite o nome ou cole um link do Letterboxd, IMDb ou TMDB — capa, ano e duração são
+            puxados automaticamente.
+          </p>
 
           <div className="flex gap-2">
             <div className="relative flex-1 min-w-0">
@@ -561,6 +583,8 @@ export function CustomMovieModal({
                       </option>
                     ))}
                     <option value="Extra / Bônus">Extra / Bônus</option>
+                    <option value="Filme / Série">Filme / Série</option>
+                    <option value="Animação / Anime">Animação / Anime</option>
                   </select>
                 </div>
               </div>

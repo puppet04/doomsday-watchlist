@@ -1188,15 +1188,6 @@ describe('@doomsday/server integration', () => {
       body: { nickname: 'GuestCat' },
     });
 
-    const guestRes = await apiJson<{ error: { code: string } }>(
-      baseUrl,
-      'GET',
-      '/api/catalog/search?q=Iron+Man',
-      { token: guest.body.token }
-    );
-    expect(guestRes.status).toBe(403);
-    expect(guestRes.body.error.code).toBe('FORBIDDEN_HOST_ONLY');
-
     // Mock only external catalog provider fetches while passing through local server requests
     const realFetch = globalThis.fetch;
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1251,6 +1242,33 @@ describe('@doomsday/server integration', () => {
     cleanups.push(async () => {
       globalThis.fetch = realFetch;
     });
+
+    // Guests can now search catalog and add movies, while DELETE remains Host-only
+    const guestRes = await apiJson<{
+      results: Array<{ title: string }>;
+    }>(baseUrl, 'GET', '/api/catalog/search?q=Iron+Man', { token: guest.body.token });
+    expect(guestRes.status).toBe(200);
+    expect(guestRes.body.results[0]?.title).toBe('Homem de Ferro');
+
+    const guestAdd = await apiJson<{ movie: { id: string } }>(
+      baseUrl,
+      'POST',
+      '/api/rooms/CAT-1/movies',
+      {
+        token: guest.body.token,
+        body: { title: 'Guest Added Film', year: 2024, minutes: 110, universe: 'Extra / Bônus' },
+      }
+    );
+    expect(guestAdd.status).toBe(201);
+
+    const guestDel = await apiJson<{ error: { code: string } }>(
+      baseUrl,
+      'DELETE',
+      `/api/rooms/CAT-1/movies/${guestAdd.body.movie.id}`,
+      { token: guest.body.token }
+    );
+    expect(guestDel.status).toBe(403);
+    expect(guestDel.body.error.code).toBe('FORBIDDEN_HOST_ONLY');
 
     const hostRes = await apiJson<{
       results: Array<{

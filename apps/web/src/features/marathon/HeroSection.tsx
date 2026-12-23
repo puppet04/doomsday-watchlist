@@ -1,60 +1,24 @@
-import { memo, useEffect, useState } from 'react';
-import { computeCountdown } from '@doomsday/shared';
+import { memo, useMemo } from 'react';
+import { formatDuration, getMovieMinutes } from '@doomsday/shared';
+import { Film, Plus } from 'lucide-react';
 import { useRoom } from '../../store/RoomContext';
 
-const CountdownClock = memo(function CountdownClock({
-  targetDate,
+export const HeroSection = memo(function HeroSection({
+  onOpenAddMovie,
 }: {
-  targetDate: string;
+  onOpenAddMovie: () => void;
 }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const countdown = computeCountdown(targetDate, nowMs);
-
-  if (countdown.isReleased) {
-    return (
-      <div className="px-4 py-3 rounded-2xl bg-rose-500/20 border border-crimson-400/50 text-center">
-        <div className="font-display text-xl sm:text-2xl font-bold uppercase text-rose-100">
-          Secret Wars Chegou!
-        </div>
-        <div className="text-xs text-rose-200 mt-0.5">
-          A estreia já foi lançada — hora de maratonar!
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5 text-center">
-      {[
-        { label: 'Dias', value: String(countdown.days).padStart(2, '0') },
-        { label: 'Horas', value: String(countdown.hours).padStart(2, '0') },
-        { label: 'Min', value: String(countdown.minutes).padStart(2, '0') },
-        { label: 'Seg', value: String(countdown.seconds).padStart(2, '0') },
-      ].map((tile) => (
-        <div
-          key={tile.label}
-          className="min-w-0 px-2 sm:px-3.5 py-2 sm:py-2.5 rounded-xl bg-obsidian-950/90 border border-rose-500/30"
-        >
-          <div className="font-display text-xl sm:text-3xl font-bold text-white leading-none tabular-nums">
-            {tile.value}
-          </div>
-          <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-rose-300 font-semibold mt-1">
-            {tile.label}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-});
-
-export const HeroSection = memo(function HeroSection() {
   const { room } = useRoom();
+
+  const totalDuration = useMemo(() => {
+    if (!room) return '0h 00min';
+    const totalMinutes = room.movies.reduce(
+      (sum, m) => sum + getMovieMinutes(m, room.lokiMode),
+      0
+    );
+    return formatDuration(totalMinutes);
+  }, [room]);
+
   if (!room) return null;
 
   return (
@@ -68,26 +32,41 @@ export const HeroSection = memo(function HeroSection() {
         }}
       />
 
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
-        <div className="space-y-2 max-w-2xl">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 relative z-10">
+        <div className="space-y-2.5 max-w-2xl">
           <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-200 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider sm:tracking-widest">
-            <span>Secret Wars Countdown</span>
+            <span>Watchlist Colaborativa</span>
             <span aria-hidden="true">•</span>
-            <span>Rumo a Battleworld</span>
+            <span>Sem Prazo</span>
           </div>
 
-          <h1 className="font-display text-3xl sm:text-5xl font-bold uppercase tracking-wide text-white leading-none">
+          <h1 className="font-display text-3xl sm:text-5xl font-bold uppercase tracking-wide text-white leading-none break-words">
             {room.settings.title}
           </h1>
 
           <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-            Lista curada dos pré-requisitos essenciais do MCU e Multiverso para assistir junto em call até a estreia.
+            Organize filmes e séries para assistir em call com a galera — acompanhe as horas
+            assistidas de cada um e adicione qualquer título.
           </p>
         </div>
 
-        {/* Countdown (320px-safe grid, isolated 1s timer) */}
-        <div className="shrink-0">
-          <CountdownClock targetDate={room.settings.targetDate} />
+        <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2.5 shrink-0">
+          <div className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-obsidian-950/90 border border-rose-500/30 text-xs text-zinc-200 font-semibold tabular-nums">
+            <Film className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span>{room.movies.length} produções</span>
+            <span className="text-zinc-600">•</span>
+            <span className="text-rose-200">{totalDuration}</span>
+          </div>
+
+          <button
+            type="button"
+            data-testid="hero-add-movie-btn"
+            onClick={onOpenAddMovie}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-rose-600 hover:bg-crimson-400 active:scale-95 text-white font-display text-base font-bold uppercase tracking-wider shadow-lg shadow-rose-950/60 transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[2.75]" />
+            Adicionar Filme / Série
+          </button>
         </div>
       </div>
     </section>

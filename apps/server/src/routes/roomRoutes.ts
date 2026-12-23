@@ -69,6 +69,7 @@ export function registerRoomRoutes(
   const inviteLimiter = new SlidingWindowRateLimiter(10, 60_000);
   const existsLimiter = new SlidingWindowRateLimiter(30, 60_000);
   const createLimiter = new SlidingWindowRateLimiter(15, 10 * 60_000);
+  const addMovieLimiter = new SlidingWindowRateLimiter(20, 60_000);
 
   // 4. POST /api/rooms
   app.post('/api/rooms', async (req, reply) => {
@@ -263,6 +264,7 @@ export function registerRoomRoutes(
       parsed.data,
       wsHub.getOnlineParticipantIds(roomCode)
     );
+    wsHub.updateParticipantNickname(roomCode, participant.id, updated.nickname);
     await wsHub.broadcastPresence(roomCode);
     return { participant: updated };
   });
@@ -404,7 +406,7 @@ export function registerRoomRoutes(
 
   // 14. POST /api/rooms/:code/movies
   app.post<{ Params: { code: string } }>('/api/rooms/:code/movies', async (req, reply) => {
-    const { roomCode, participant } = await requireHost(
+    const { roomCode, participant } = await requireMember(
       req,
       req.params.code,
       repo,
@@ -412,6 +414,9 @@ export function registerRoomRoutes(
       config.tokenSecret,
       cookieSecurity
     );
+    const rateKey = `${roomCode}:${participant.id}`;
+    addMovieLimiter.assertAllowed(rateKey);
+    addMovieLimiter.recordAttempt(rateKey);
     const parsed = AddMovieRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       throw new AppError('VALIDATION_ERROR', undefined, parsed.error.flatten());
