@@ -1,11 +1,13 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { REACTION_EMOJIS, type ReactionEmoji } from '@doomsday/shared';
 import { Volume2, VolumeX } from 'lucide-react';
+import { usePageVisible } from '../../hooks/usePageVisible';
 import { useReactions, useRoom } from '../../store/RoomContext';
 
 export const FloatingReactions = memo(function FloatingReactions() {
   const { sendReaction, room } = useRoom();
   const { floatingReactions, reactionsMuted, setReactionsMuted } = useReactions();
+  const pageVisible = usePageVisible();
   const [poppedEmoji, setPoppedEmoji] = useState<string | null>(null);
   const popTimerRef = useRef<number | null>(null);
 
@@ -36,7 +38,7 @@ export const FloatingReactions = memo(function FloatingReactions() {
   return (
     <>
       {/* Live floating emojis overlay spanning full viewport */}
-      {!reactionsMuted && floatingReactions.length > 0 && (
+      {pageVisible && !reactionsMuted && floatingReactions.length > 0 && (
         <div
           aria-hidden="true"
           className="fixed inset-0 pointer-events-none z-[70] overflow-hidden"

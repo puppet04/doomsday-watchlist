@@ -74,7 +74,23 @@
 }
 
 .movie-card-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 520px;
   contain: layout style;
+}
+
+.stream-eco-mode .animate-pulse,
+.stream-eco-mode .pulse-doom,
+.tab-hidden-eco *,
+.tab-hidden-eco *::before,
+.tab-hidden-eco *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+.stream-eco-mode .card-doom:hover {
+  transform: none;
+  box-shadow: none;
 }
 
 .card-doom {

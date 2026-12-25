@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { REACTION_EMOJIS, STREAM_MAX_VIEWERS, type StreamQuality } from '@doomsday/shared';
+import { usePageVisible } from '../../hooks/usePageVisible';
 import { useReactions, useRoom } from '../../store/RoomContext';
 import {
   isSoftwareGraphicsRenderer,
@@ -139,6 +140,9 @@ export function LiveStreamPanel() {
   const [isHostFullscreen, setIsHostFullscreen] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [liveStats, setLiveStats] = useState<StreamLiveStats | null>(null);
+  const pageVisible = usePageVisible();
+  const [pauseWhenTabHidden, setPauseWhenTabHidden] = useState(true);
+  const [inPip, setInPip] = useState(false);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -147,6 +151,9 @@ export function LiveStreamPanel() {
   const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const softwareRendererMode = isSoftwareGraphicsRenderer();
+  const viewerPausedForTab = Boolean(
+    isWatchingStream && pauseWhenTabHidden && !pageVisible && !inPip
+  );
 
   const pipSupported =
     typeof document !== 'undefined' &&
@@ -184,34 +191,64 @@ export function LiveStreamPanel() {
   useEffect(() => {
     const el = localVideoRef.current;
     if (!el) return;
-    if ((!showHostPreview && !isHostFullscreen) || !localMediaStream) {
+    if (!pageVisible || (!showHostPreview && !isHostFullscreen) || !localMediaStream) {
+      el.pause();
       el.srcObject = null;
       return;
     }
     el.srcObject = localMediaStream;
     void el.play().catch(() => {});
-  }, [localMediaStream, showHostPreview, previewExpanded, isHostFullscreen]);
+  }, [localMediaStream, showHostPreview, previewExpanded, isHostFullscreen, pageVisible]);
 
   useEffect(() => {
     const el = remoteVideoRef.current;
+    if (!el) {
+      setInPip(false);
+      return;
+    }
+    const onEnterPip = () => setInPip(true);
+    const onLeavePip = () => setInPip(false);
+    el.addEventListener('enterpictureinpicture', onEnterPip);
+    el.addEventListener('leavepictureinpicture', onLeavePip);
+    return () => {
+      el.removeEventListener('enterpictureinpicture', onEnterPip);
+      el.removeEventListener('leavepictureinpicture', onLeavePip);
+    };
+  }, [remoteMediaStream]);
+
+  useEffect(() => {
+    const el = remoteVideoRef.current;
+    const videoTracks = remoteMediaStream?.getVideoTracks() ?? [];
+    for (const track of videoTracks) {
+      track.enabled = !viewerPausedForTab;
+    }
     if (!el) return;
-    el.srcObject = remoteMediaStream;
+    if (!remoteMediaStream) {
+      el.pause();
+      el.srcObject = null;
+      setAutoplayBlocked(false);
+      return;
+    }
+    if (viewerPausedForTab) {
+      el.pause();
+      el.srcObject = null;
+      return;
+    }
+    if (el.srcObject !== remoteMediaStream) {
+      el.srcObject = remoteMediaStream;
+    }
     el.volume = volume;
     el.muted = muted;
-    if (remoteMediaStream) {
-      void el
-        .play()
-        .then(() => setAutoplayBlocked(false))
-        .catch(() => {
-          el.muted = true;
-          setMuted(true);
-          setAutoplayBlocked(true);
-          void el.play().catch(() => {});
-        });
-    } else {
-      setAutoplayBlocked(false);
-    }
-  }, [remoteMediaStream]);
+    void el
+      .play()
+      .then(() => setAutoplayBlocked(false))
+      .catch(() => {
+        el.muted = true;
+        setMuted(true);
+        setAutoplayBlocked(true);
+        void el.play().catch(() => {});
+      });
+  }, [remoteMediaStream, viewerPausedForTab]);
 
   useEffect(() => {
     const el = remoteVideoRef.current;
@@ -230,10 +267,13 @@ export function LiveStreamPanel() {
   }, []);
 
   useEffect(() => {
-    const shouldPoll =
+    const activeStream =
       isBroadcasting || (isWatchingStream && streamViewerStatus === 'connected');
-    if (!shouldPoll) {
+    if (!activeStream) {
       setLiveStats(null);
+      return;
+    }
+    if (!pageVisible) {
       return;
     }
     let cancelled = false;
@@ -244,12 +284,12 @@ export function LiveStreamPanel() {
       }
     };
     void poll();
-    const timer = setInterval(() => void poll(), 2_000);
+    const timer = setInterval(() => void poll(), 3_000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isBroadcasting, isWatchingStream, streamViewerStatus, getStreamLiveStats]);
+  }, [pageVisible, isBroadcasting, isWatchingStream, streamViewerStatus, getStreamLiveStats]);
 
   const toggleFullscreen = useCallback(async () => {
     const container = theaterRef.current;
@@ -1195,10 +1235,22 @@ export function LiveStreamPanel() {
                 </div>
               </div>
 
-              <p className="text-[11px] text-zinc-500">
-                Atalhos do player: <strong>F</strong> Tela Cheia • <strong>M</strong> Mudo •{' '}
-                <strong>Z</strong> Preencher/Ajustar • <strong>↑/↓</strong> Volume
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+                <p>
+                  Atalhos do player: <strong>F</strong> Tela Cheia • <strong>M</strong> Mudo •{' '}
+                  <strong>Z</strong> Preencher/Ajustar • <strong>↑/↓</strong> Volume
+                </p>
+                <label className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-zinc-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-testid="pause-on-tab-hidden-toggle"
+                    checked={pauseWhenTabHidden}
+                    onChange={(e) => setPauseWhenTabHidden(e.target.checked)}
+                    className="rounded border-zinc-600 bg-obsidian-950 accent-rose-500 cursor-pointer"
+                  />
+                  <span>Pausar ao sair da aba</span>
+                </label>
+              </div>
             </div>
           )}
         </div>

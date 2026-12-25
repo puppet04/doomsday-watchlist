@@ -11,6 +11,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { computePlaybackPositionSec, formatTimestampSec } from '@doomsday/shared';
+import { usePageVisible } from '../../hooks/usePageVisible';
 import { useRoom } from '../../store/RoomContext';
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -79,17 +80,18 @@ export const WatchPartyBar = memo(function WatchPartyBar({
   const [pauseReasonInput, setPauseReasonInput] = useState('');
   const [chimeEnabled, setChimeEnabled] = useState(true);
   const lastBeepSecRef = useRef<number | null>(null);
+  const pageVisible = usePageVisible();
 
   const ws = room?.watchSession ?? null;
   const wsStatus = ws?.status ?? null;
 
   useEffect(() => {
-    if (!wsStatus || wsStatus === 'lobby' || wsStatus === 'paused') return;
+    if (!wsStatus || wsStatus === 'lobby' || wsStatus === 'paused' || !pageVisible) return;
     setNowMs(Date.now());
     const intervalMs = wsStatus === 'counting_down' ? 200 : 1_000;
     const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs);
     return () => window.clearInterval(timer);
-  }, [wsStatus]);
+  }, [wsStatus, pageVisible]);
 
   const serverNow = nowMs + clockOffsetMs;
   const countdownRemaining =

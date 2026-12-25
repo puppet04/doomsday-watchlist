@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { DOOMSDAY_CATALOG } from '@doomsday/shared';
 import { MoviePoster } from '../src/components/posters/MoviePoster';
@@ -759,6 +759,55 @@ describe('@doomsday/web components & solo engine', () => {
       mgr.dispose();
     } finally {
       vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('applies and removes tab-hidden-eco on root wrapper when document visibility changes', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
+
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      'visibilityState'
+    );
+    const setVisibilityState = (value: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => value,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    try {
+      const { container } = render(<App />);
+      const soloBtn = await screen.findByRole('button', {
+        name: /continuar no modo solo/i,
+      });
+      fireEvent.click(soloBtn);
+      await screen.findByTestId('filterbar-add-movie-btn');
+
+      const root = container.firstElementChild as HTMLElement;
+      expect(root).not.toHaveClass('tab-hidden-eco');
+
+      act(() => {
+        setVisibilityState('hidden');
+      });
+      expect(root).toHaveClass('tab-hidden-eco');
+
+      act(() => {
+        setVisibilityState('visible');
+      });
+      expect(root).not.toHaveClass('tab-hidden-eco');
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(document, 'visibilityState', originalDescriptor);
+      } else {
+        delete (document as unknown as { visibilityState?: DocumentVisibilityState })
+          .visibilityState;
+      }
+      localStorage.clear();
       vi.unstubAllGlobals();
     }
   });
