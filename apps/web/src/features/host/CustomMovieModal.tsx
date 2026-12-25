@@ -19,7 +19,10 @@ import {
 } from '@doomsday/shared';
 import { useRoom } from '../../store/RoomContext';
 import { Modal } from '../../components/ui/Modal';
-import { QUICK_MOVIE_SUGGESTIONS } from './quickSuggestions';
+import {
+  QUICK_MOVIE_SUGGESTIONS,
+  type QuickSuggestionCategory,
+} from './quickSuggestions';
 
 const SOURCE_LABELS: Record<CatalogSearchResult['source'], string> = {
   tmdb: 'TMDB',
@@ -27,10 +30,53 @@ const SOURCE_LABELS: Record<CatalogSearchResult['source'], string> = {
   tvmaze: 'TVMaze',
 };
 
+const SUGGESTION_CATEGORY_TABS: ReadonlyArray<{
+  id: 'all' | QuickSuggestionCategory;
+  label: string;
+}> = [
+  { id: 'all', label: 'Todos' },
+  { id: 'marvel', label: 'Marvel' },
+  { id: 'disney', label: 'Disney / Pixar' },
+  { id: 'starwars', label: 'Star Wars' },
+];
+
 function inferUniverse(item: CatalogSearchResult): string {
   const maybeUniverse = (item as { universe?: string }).universe;
   if (maybeUniverse) return maybeUniverse;
   const text = `${item.title} ${item.originalTitle ?? ''} ${item.overview}`.toLowerCase();
+  if (
+    text.includes('star wars') ||
+    text.includes('mandalorian') ||
+    text.includes('andor') ||
+    text.includes('ahsoka') ||
+    text.includes('jedi') ||
+    text.includes('sith') ||
+    text.includes('obi-wan')
+  ) {
+    return 'Star Wars';
+  }
+  if (
+    text.includes('disney') ||
+    text.includes('pixar') ||
+    text.includes('toy story') ||
+    text.includes('rei leão') ||
+    text.includes('lion king') ||
+    text.includes('incríveis') ||
+    text.includes('incredibles') ||
+    text.includes('divertida mente') ||
+    text.includes('inside out') ||
+    text.includes('ratatouille') ||
+    text.includes('moana') ||
+    text.includes('frozen') ||
+    text.includes('wall-e') ||
+    text.includes('zootopia') ||
+    text.includes('encanto') ||
+    text.includes('carros') ||
+    text.includes('procurando nemo') ||
+    text.includes('monstros s.a')
+  ) {
+    return 'Disney / Pixar';
+  }
   if (text.includes('x-men') || text.includes('deadpool') || text.includes('wolverine')) {
     return 'Terra-10005';
   }
@@ -54,9 +100,14 @@ function inferUniverse(item: CatalogSearchResult): string {
     text.includes('guardians') ||
     text.includes('capitão') ||
     text.includes('thor') ||
-    text.includes('pantera')
+    text.includes('pantera') ||
+    text.includes('marvel') ||
+    text.includes('hulk') ||
+    text.includes('doutor estranho') ||
+    text.includes('cavaleiro da lua') ||
+    text.includes('agatha')
   ) {
-    return CURATED_UNIVERSES[0];
+    return 'Marvel';
   }
   return 'Extra / Bônus';
 }
@@ -70,9 +121,11 @@ function isLinkQuery(raw: string): boolean {
 export function CustomMovieModal({
   open,
   onClose,
+  onAdded,
 }: {
   open: boolean;
   onClose: () => void;
+  onAdded?: () => void;
 }) {
   const { room, isSoloMode, addCustomMovie, searchCatalog, showToast } = useRoom();
 
@@ -82,13 +135,16 @@ export function CustomMovieModal({
   const [hasSearched, setHasSearched] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [quickAddingId, setQuickAddingId] = useState<string | null>(null);
+  const [suggestionCategory, setSuggestionCategory] = useState<'all' | QuickSuggestionCategory>(
+    'all'
+  );
 
   const [manualOpen, setManualOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [shortTitle, setShortTitle] = useState('');
   const [year, setYear] = useState('2026');
   const [minutes, setMinutes] = useState('120');
-  const [universe, setUniverse] = useState<string>(CURATED_UNIVERSES[0]);
+  const [universe, setUniverse] = useState<string>('Marvel');
   const [description, setDescription] = useState('');
   const [posterUrl, setPosterUrl] = useState('');
   const [mediaType, setMediaType] = useState<'movie' | 'tv'>('movie');
@@ -122,6 +178,11 @@ export function CustomMovieModal({
         .trim()
     );
 
+  const filteredSuggestions = useMemo(() => {
+    if (suggestionCategory === 'all') return QUICK_MOVIE_SUGGESTIONS;
+    return QUICK_MOVIE_SUGGESTIONS.filter((item) => item.category === suggestionCategory);
+  }, [suggestionCategory]);
+
   useEffect(() => {
     if (!open) return;
     setError(null);
@@ -129,6 +190,7 @@ export function CustomMovieModal({
     setResults([]);
     setHasSearched(false);
     setQuery('');
+    setSuggestionCategory('all');
     setManualOpen(false);
     setPreviewFailed(false);
   }, [open]);
@@ -202,6 +264,7 @@ export function CustomMovieModal({
         ...(item.overview ? { description: item.overview.slice(0, 260) } : {}),
         ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
       });
+      onAdded?.();
       onClose();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao adicionar título.', 'error');
@@ -248,7 +311,7 @@ export function CustomMovieModal({
         ...(shortTitle.trim() ? { shortTitle: shortTitle.trim() } : {}),
         year: year.trim() || '2026',
         minutes: parsedMinutes,
-        universe: universe.trim() || CURATED_UNIVERSES[0],
+        universe: universe.trim() || 'Marvel',
         mediaType,
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(posterUrl.trim() ? { posterUrl: posterUrl.trim() } : {}),
@@ -257,6 +320,7 @@ export function CustomMovieModal({
       setShortTitle('');
       setDescription('');
       setPosterUrl('');
+      onAdded?.();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao adicionar título.');
@@ -304,7 +368,7 @@ export function CustomMovieModal({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Ex: Demolidor, ou cole um link do Letterboxd/IMDb..."
+                placeholder="Ex: Homem de Ferro, Toy Story, Demolidor, ou link do Letterboxd/IMDb..."
                 className="w-full pl-3.5 pr-8 py-2.5 rounded-xl bg-obsidian-950 border border-zinc-700 text-sm text-white placeholder-zinc-500 focus:border-crimson-400 focus:outline-none"
               />
               {query && (
@@ -455,13 +519,40 @@ export function CustomMovieModal({
 
         {/* Quick suggestions (1-click) */}
         {showSuggestions && !searching && (
-          <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
-              <Sparkles className="w-3.5 h-3.5 text-rose-400" />
-              Sugestões Rápidas (1 clique)
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
+                <Sparkles className="w-3.5 h-3.5 text-rose-400" />
+                Sugestões Rápidas (1 clique)
+              </div>
+              <div
+                className="flex flex-wrap items-center gap-1"
+                role="group"
+                aria-label="Filtrar sugestões por categoria"
+              >
+                {SUGGESTION_CATEGORY_TABS.map((cat) => {
+                  const active = suggestionCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      data-testid={`suggestion-cat-${cat.id}`}
+                      onClick={() => setSuggestionCategory(cat.id)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer ${
+                        active
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-obsidian-950 border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {QUICK_MOVIE_SUGGESTIONS.map((item) => {
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-0.5">
+              {filteredSuggestions.map((item) => {
                 const added = isAlreadyInRoom(item.title);
                 return (
                   <div
@@ -571,12 +662,17 @@ export function CustomMovieModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">Universo</label>
+                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                    Categoria / Universo
+                  </label>
                   <select
                     value={universe}
                     onChange={(e) => setUniverse(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-obsidian-950 border border-zinc-700 text-sm text-white focus:border-crimson-400 focus:outline-none"
                   >
+                    <option value="Marvel">Marvel</option>
+                    <option value="Disney / Pixar">Disney / Pixar</option>
+                    <option value="Star Wars">Star Wars</option>
                     {CURATED_UNIVERSES.map((u) => (
                       <option key={u} value={u}>
                         {u}

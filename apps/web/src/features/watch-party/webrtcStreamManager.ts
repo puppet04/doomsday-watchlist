@@ -12,6 +12,10 @@ export interface StreamLiveStats {
   fps: number;
   bitrateKbps: number;
   codec: string | null;
+  rttMs?: number;
+  packetsLost?: number;
+  health?: 'good' | 'fair' | 'poor';
+  limitationReason?: 'none' | 'cpu' | 'bandwidth' | 'other';
 }
 
 const ICE_SERVERS: RTCIceServer[] = [
@@ -212,6 +216,54 @@ export function tuneSdpForQuality(
   return tunedBlocks.flat().join(eol);
 }
 
+let cachedSoftwareRenderer: boolean | null = null;
+
+export function isSoftwareGraphicsRenderer(): boolean {
+  if (cachedSoftwareRenderer !== null) return cachedSoftwareRenderer;
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    cachedSoftwareRenderer = false;
+    return false;
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  if (/jsdom/i.test(ua)) {
+    cachedSoftwareRenderer = false;
+    return false;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = (canvas.getContext('webgl2') || canvas.getContext('webgl')) as WebGLRenderingContext | null;
+    if (!gl) {
+      cachedSoftwareRenderer = /chrome|chromium|edg/i.test(ua);
+      return cachedSoftwareRenderer;
+    }
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = ext
+      ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '')
+      : String(gl.getParameter(gl.RENDERER) ?? '');
+    cachedSoftwareRenderer = /swiftshader|llvmpipe|software|basic render/i.test(renderer);
+    return cachedSoftwareRenderer;
+  } catch {
+    cachedSoftwareRenderer = false;
+    return false;
+  }
+}
+
+export function scoreVideoCodecMime(mime: string, preferSoftwareFast: boolean): number {
+  const lower = mime.toLowerCase();
+  if (preferSoftwareFast) {
+    if (lower === 'video/vp8') return 0;
+    if (lower === 'video/vp9') return 1;
+    if (lower === 'video/h264') return 2;
+    if (lower === 'video/av1') return 3;
+    return 4;
+  }
+  if (lower === 'video/h264') return 0;
+  if (lower === 'video/vp8') return 1;
+  if (lower === 'video/vp9') return 2;
+  if (lower === 'video/av1') return 3;
+  return 4;
+}
+
 function preferHighQualityCodecs(pc: RTCPeerConnection): void {
   if (
     typeof RTCRtpSender === 'undefined' ||
@@ -223,15 +275,12 @@ function preferHighQualityCodecs(pc: RTCPeerConnection): void {
   const caps = RTCRtpSender.getCapabilities('video');
   if (!caps?.codecs?.length) return;
 
-  const scoreMime = (mime: string): number => {
-    const lower = mime.toLowerCase();
-    if (lower === 'video/h264') return 0;
-    if (lower === 'video/vp9') return 1;
-    if (lower === 'video/av1') return 2;
-    return 3;
-  };
-
-  const ordered = [...caps.codecs].sort((a, b) => scoreMime(a.mimeType) - scoreMime(b.mimeType));
+  const preferSoftwareFast = isSoftwareGraphicsRenderer();
+  const ordered = [...caps.codecs].sort(
+    (a, b) =>
+      scoreVideoCodecMime(a.mimeType, preferSoftwareFast) -
+      scoreVideoCodecMime(b.mimeType, preferSoftwareFast)
+  );
   for (const transceiver of pc.getTransceivers()) {
     const kind = transceiver.sender?.track?.kind ?? transceiver.receiver?.track?.kind;
     if (kind === 'video' && typeof transceiver.setCodecPreferences === 'function') {
@@ -278,6 +327,8 @@ export class WebRtcScreenStreamManager {
   private signalQueue: Promise<void> = Promise.resolve();
   private viewerDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private viewerConnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  private viewerRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private viewerRetryCount = 0;
   private remoteStream: MediaStream | null = null;
   private lastStatsSample: { peerId: string; bytes: number; timestamp: number } | null = null;
 
@@ -500,7 +551,7 @@ export class WebRtcScreenStreamManager {
         try {
           await sender.setParameters({
             ...params,
-            degradationPreference: 'maintain-resolution',
+            degradationPreference: 'maintain-framerate',
             encodings: [
               {
                 ...baseEncoding,
@@ -516,7 +567,7 @@ export class WebRtcScreenStreamManager {
           try {
             await sender.setParameters({
               ...params,
-              degradationPreference: 'maintain-resolution',
+              degradationPreference: 'maintain-framerate',
               encodings: [
                 {
                   ...baseEncoding,
@@ -648,6 +699,7 @@ export class WebRtcScreenStreamManager {
       this.callbacks.onError('WebRTC não é suportado neste navegador.');
       return;
     }
+    this.viewerRetryCount = 0;
     this.closeViewerPeer();
     this.callbacks.onViewerStateChange('connecting');
     this.callbacks.sendWs({ type: 'stream:join', payload: {} });
@@ -655,6 +707,7 @@ export class WebRtcScreenStreamManager {
 
   stopViewing(notifyServer = true): void {
     const hadPeer = Boolean(this.viewerPeer || this.remoteStream || this.viewerStreamId);
+    this.viewerRetryCount = 0;
     this.closeViewerPeer();
     this.callbacks.onViewerStateChange('idle');
     if (notifyServer && hadPeer) {
@@ -671,6 +724,26 @@ export class WebRtcScreenStreamManager {
       clearTimeout(this.viewerConnectTimeout);
       this.viewerConnectTimeout = null;
     }
+    if (this.viewerRetryTimer) {
+      clearTimeout(this.viewerRetryTimer);
+      this.viewerRetryTimer = null;
+    }
+  }
+
+  private scheduleViewerReconnectOrFail(pc: RTCPeerConnection, streamId: string): void {
+    if (this.viewerPeer !== pc) return;
+    this.clearViewerTimers();
+    if (this.viewerRetryCount < 1 && this.viewerStreamId === streamId) {
+      this.viewerRetryCount += 1;
+      this.callbacks.onViewerStateChange('connecting');
+      this.viewerRetryTimer = setTimeout(() => {
+        this.viewerRetryTimer = null;
+        if (this.viewerPeer !== pc || this.viewerStreamId !== streamId) return;
+        this.callbacks.sendWs({ type: 'stream:join', payload: {} });
+      }, 1_200);
+      return;
+    }
+    this.callbacks.onViewerStateChange('failed');
   }
 
   private closeViewerPeer(): void {
@@ -779,6 +852,7 @@ export class WebRtcScreenStreamManager {
     this.remoteStream = nextStream;
     this.callbacks.onRemoteStreamChange(nextStream);
     if (tracks.some((t) => t.kind === 'video') || (tracks.length > 0 && pc.connectionState === 'connected')) {
+      this.viewerRetryCount = 0;
       this.clearViewerTimers();
       this.callbacks.onViewerStateChange('connected');
     }
@@ -806,7 +880,7 @@ export class WebRtcScreenStreamManager {
     this.viewerConnectTimeout = setTimeout(() => {
       if (this.viewerPeer !== pc) return;
       if (pc.connectionState !== 'connected' && !Array.from(this.viewerTracks.values()).some((t) => t.kind === 'video')) {
-        this.callbacks.onViewerStateChange('failed');
+        this.scheduleViewerReconnectOrFail(pc, streamId);
       }
     }, 18_000);
 
@@ -848,6 +922,7 @@ export class WebRtcScreenStreamManager {
     pc.onconnectionstatechange = () => {
       if (this.viewerPeer !== pc) return;
       if (pc.connectionState === 'connected') {
+        this.viewerRetryCount = 0;
         this.clearViewerTimers();
         this.callbacks.onViewerStateChange('connected');
       } else if (pc.connectionState === 'disconnected') {
@@ -858,13 +933,12 @@ export class WebRtcScreenStreamManager {
               this.viewerPeer === pc &&
               (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')
             ) {
-              this.callbacks.onViewerStateChange('failed');
+              this.scheduleViewerReconnectOrFail(pc, streamId);
             }
-          }, 6_000);
+          }, 4_000);
         }
       } else if (pc.connectionState === 'failed') {
-        this.clearViewerTimers();
-        this.callbacks.onViewerStateChange('failed');
+        this.scheduleViewerReconnectOrFail(pc, streamId);
       }
     };
 
@@ -906,6 +980,25 @@ export class WebRtcScreenStreamManager {
     }
   }
 
+  private computeHealth(
+    rttMs: number | undefined,
+    packetsLost: number | undefined,
+    packetsTotal: number | undefined
+  ): 'good' | 'fair' | 'poor' | undefined {
+    if (rttMs === undefined && packetsLost === undefined) return undefined;
+    const lossRatio =
+      packetsLost !== undefined && packetsTotal !== undefined && packetsTotal > 0
+        ? packetsLost / packetsTotal
+        : 0;
+    if ((rttMs !== undefined && rttMs > 300) || lossRatio > 0.05) {
+      return 'poor';
+    }
+    if ((rttMs !== undefined && rttMs > 140) || lossRatio > 0.02) {
+      return 'fair';
+    }
+    return 'good';
+  }
+
   async getLiveStats(): Promise<StreamLiveStats | null> {
     try {
       type VideoRtpReport = {
@@ -918,7 +1011,42 @@ export class WebRtcScreenStreamManager {
         codecId?: string;
         bytesSent?: number;
         bytesReceived?: number;
+        packetsLost?: number;
+        packetsReceived?: number;
+        packetsSent?: number;
+        roundTripTime?: number;
+        currentRoundTripTime?: number;
+        qualityLimitationReason?: string;
+        state?: string;
+        nominated?: boolean;
         timestamp?: number;
+      };
+
+      const readRttFromStats = (stats: RTCStatsReport): number | undefined => {
+        let bestRttMs: number | undefined;
+        for (const raw of stats.values()) {
+          const r = raw as VideoRtpReport;
+          if (
+            r.type === 'candidate-pair' &&
+            (r.nominated || r.state === 'succeeded') &&
+            typeof r.currentRoundTripTime === 'number' &&
+            Number.isFinite(r.currentRoundTripTime)
+          ) {
+            const ms = Math.round(r.currentRoundTripTime * 1000);
+            if (r.nominated) return ms;
+            if (bestRttMs === undefined) bestRttMs = ms;
+          }
+          if (
+            r.type === 'remote-inbound-rtp' &&
+            (r.kind === 'video' || r.mediaType === 'video') &&
+            typeof r.roundTripTime === 'number' &&
+            Number.isFinite(r.roundTripTime)
+          ) {
+            const ms = Math.round(r.roundTripTime * 1000);
+            if (bestRttMs === undefined) bestRttMs = ms;
+          }
+        }
+        return bestRttMs;
       };
 
       if (this.localStream) {
@@ -932,6 +1060,7 @@ export class WebRtcScreenStreamManager {
         if (chosenPc && chosenPeerId && typeof chosenPc.getStats === 'function') {
           const stats = await chosenPc.getStats();
           let bestOutbound: VideoRtpReport | null = null;
+          let remoteLost: number | undefined;
           for (const raw of stats.values()) {
             const r = raw as VideoRtpReport;
             if (r.type === 'outbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) {
@@ -942,6 +1071,12 @@ export class WebRtcScreenStreamManager {
               ) {
                 bestOutbound = r;
               }
+            } else if (
+              r.type === 'remote-inbound-rtp' &&
+              (r.kind === 'video' || r.mediaType === 'video') &&
+              typeof r.packetsLost === 'number'
+            ) {
+              remoteLost = Math.max(0, r.packetsLost);
             }
           }
           if (bestOutbound) {
@@ -950,6 +1085,17 @@ export class WebRtcScreenStreamManager {
             const fps = Math.round(Number(bestOutbound.framesPerSecond ?? 0));
             const bytes = Number(bestOutbound.bytesSent ?? 0);
             const ts = Number(bestOutbound.timestamp ?? performance.now());
+            const rttMs = readRttFromStats(stats);
+            const totalPackets = Number(bestOutbound.packetsSent ?? 0) + (remoteLost ?? 0);
+            const health = this.computeHealth(rttMs, remoteLost, totalPackets);
+            const rawLimitation = bestOutbound.qualityLimitationReason;
+            const limitationReason: StreamLiveStats['limitationReason'] =
+              rawLimitation === 'cpu' ||
+              rawLimitation === 'bandwidth' ||
+              rawLimitation === 'other' ||
+              rawLimitation === 'none'
+                ? rawLimitation
+                : undefined;
             let codec: string | null = null;
             if (bestOutbound.codecId) {
               const codecReport = stats.get(bestOutbound.codecId) as { mimeType?: string } | undefined;
@@ -971,7 +1117,17 @@ export class WebRtcScreenStreamManager {
             }
             this.lastStatsSample = { peerId: chosenPeerId, bytes, timestamp: ts };
             if (width > 0 || bitrateKbps > 0) {
-              return { width, height, fps, bitrateKbps, codec };
+              return {
+                width,
+                height,
+                fps,
+                bitrateKbps,
+                codec,
+                ...(rttMs !== undefined ? { rttMs } : {}),
+                ...(remoteLost !== undefined ? { packetsLost: remoteLost } : {}),
+                ...(health ? { health } : {}),
+                ...(limitationReason ? { limitationReason } : {}),
+              };
             }
           }
         }
@@ -1009,6 +1165,13 @@ export class WebRtcScreenStreamManager {
           const fps = Math.round(Number(bestInbound.framesPerSecond ?? 0));
           const bytes = Number(bestInbound.bytesReceived ?? 0);
           const ts = Number(bestInbound.timestamp ?? performance.now());
+          const rttMs = readRttFromStats(stats);
+          const packetsLost =
+            typeof bestInbound.packetsLost === 'number'
+              ? Math.max(0, bestInbound.packetsLost)
+              : undefined;
+          const totalPackets = Number(bestInbound.packetsReceived ?? 0) + (packetsLost ?? 0);
+          const health = this.computeHealth(rttMs, packetsLost, totalPackets);
           let codec: string | null = null;
           if (bestInbound.codecId) {
             const codecReport = stats.get(bestInbound.codecId) as { mimeType?: string } | undefined;
@@ -1031,7 +1194,16 @@ export class WebRtcScreenStreamManager {
           }
           this.lastStatsSample = { peerId: viewerKey, bytes, timestamp: ts };
           if (width > 0 || bitrateKbps > 0) {
-            return { width, height, fps, bitrateKbps, codec };
+            return {
+              width,
+              height,
+              fps,
+              bitrateKbps,
+              codec,
+              ...(rttMs !== undefined ? { rttMs } : {}),
+              ...(packetsLost !== undefined ? { packetsLost } : {}),
+              ...(health ? { health } : {}),
+            };
           }
         }
       }

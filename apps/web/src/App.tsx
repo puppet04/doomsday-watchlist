@@ -11,7 +11,7 @@ import { RotateCcw } from 'lucide-react';
 import { ToastStack } from './components/ui/ToastStack';
 import { TopRoomBar } from './features/header/TopRoomBar';
 import { LobbyModal } from './features/lobby/LobbyModal';
-import { FilterBar, type SortOrder } from './features/marathon/FilterBar';
+import { FilterBar, type CatalogTab, type SortOrder } from './features/marathon/FilterBar';
 import { HeroSection } from './features/marathon/HeroSection';
 import { MovieCard } from './features/marathon/MovieCard';
 import { ProgressDashboard } from './features/marathon/ProgressDashboard';
@@ -21,6 +21,16 @@ import { WatchPartyBar } from './features/watch-party/WatchPartyBar';
 import { RoomProvider, useRoom } from './store/RoomContext';
 
 const EMPTY_WATCHERS: readonly MovieWatcher[] = [];
+
+const UNIVERSE_ORDER = [
+  'Multiverso / AVT',
+  'Terra-616',
+  'Terra-10005',
+  'Terra-828',
+  'Marvel',
+  'Disney / Pixar',
+  'Star Wars',
+] as const;
 
 const LiveStreamPanel = lazy(() =>
   import('./features/watch-party/LiveStreamPanel').then((m) => ({
@@ -74,6 +84,7 @@ function WatchlistAppShell() {
     deleteMovie,
   } = useRoom();
 
+  const [catalogTab, setCatalogTab] = useState<CatalogTab>('all');
   const [universeFilter, setUniverseFilter] = useState<string>('Todos');
   const [statusFilter, setStatusFilter] = useState<StatusFilterId>('all');
   const [selectedWatcherId, setSelectedWatcherId] = useState<string | null>(null);
@@ -85,6 +96,7 @@ function WatchlistAppShell() {
   const [hostPanelExpanded, setHostPanelExpanded] = useState(true);
 
   const hasActiveFilters =
+    catalogTab !== 'all' ||
     universeFilter !== 'Todos' ||
     statusFilter !== 'all' ||
     selectedWatcherId !== null ||
@@ -92,6 +104,7 @@ function WatchlistAppShell() {
     sortBy !== 'order';
 
   const handleClearFilters = useCallback(() => {
+    setCatalogTab('all');
     setUniverseFilter('Todos');
     setStatusFilter('all');
     setSelectedWatcherId(null);
@@ -107,6 +120,9 @@ function WatchlistAppShell() {
   const handleOpenAddMovie = useCallback(() => setAddMovieOpen(true), []);
   const handleCloseAddMovie = useCallback(() => setAddMovieOpen(false), []);
   const handleClearWatcher = useCallback(() => setSelectedWatcherId(null), []);
+  const handleMovieAdded = useCallback(() => {
+    setCatalogTab((prev) => (prev === 'avengers' ? 'custom' : prev));
+  }, []);
 
   const movies = room?.movies;
   const participants = room?.participants;
@@ -116,11 +132,52 @@ function WatchlistAppShell() {
   const voting = room?.voting;
   const lokiMode = room?.lokiMode ?? 'full';
 
+  const { curatedCount, customCount } = useMemo(() => {
+    if (!movies) return { curatedCount: 0, customCount: 0 };
+    let curated = 0;
+    let custom = 0;
+    for (const m of movies) {
+      if (m.isCustom) custom += 1;
+      else curated += 1;
+    }
+    return { curatedCount: curated, customCount: custom };
+  }, [movies]);
+
+  const tabMovies = useMemo(() => {
+    if (!movies) return [];
+    if (catalogTab === 'avengers') return movies.filter((m) => !m.isCustom);
+    if (catalogTab === 'custom') return movies.filter((m) => Boolean(m.isCustom));
+    return movies;
+  }, [movies, catalogTab]);
+
+  const handleCatalogTabChange = useCallback(
+    (nextTab: CatalogTab) => {
+      if (nextTab === 'all') {
+        if (universeFilter !== 'Todos') {
+          setUniverseFilter('Todos');
+        }
+        if (catalogTab === 'all' && universeFilter === 'Todos' && statusFilter !== 'all') {
+          setStatusFilter('all');
+        }
+      } else if (universeFilter !== 'Todos' && movies) {
+        const nextList =
+          nextTab === 'avengers'
+            ? movies.filter((m) => !m.isCustom)
+            : movies.filter((m) => Boolean(m.isCustom));
+        if (!nextList.some((m) => m.universe === universeFilter)) {
+          setUniverseFilter('Todos');
+        }
+      }
+      setCatalogTab(nextTab);
+    },
+    [catalogTab, movies, statusFilter, universeFilter]
+  );
+
   const availableUniverses = useMemo(() => {
     if (!movies) return ['Todos', ...CURATED_UNIVERSES];
-    const present = new Set(movies.map((m) => m.universe));
+    const present = new Set(tabMovies.map((m) => m.universe));
     const ordered: string[] = ['Todos'];
-    for (const u of ['Multiverso / AVT', 'Terra-616', 'Terra-10005', 'Terra-828']) {
+    for (const u of UNIVERSE_ORDER) {
       if (present.has(u)) {
         ordered.push(u);
         present.delete(u);
@@ -130,7 +187,7 @@ function WatchlistAppShell() {
       ordered.push(u);
     }
     return ordered;
-  }, [movies]);
+  }, [movies, tabMovies]);
 
   const selectedWatcherName = useMemo(() => {
     if (!participants || !selectedWatcherId) return null;
@@ -156,10 +213,10 @@ function WatchlistAppShell() {
   }, [movies, reviewsMap]);
 
   const filteredMovies = useMemo(() => {
-    if (!movies || !watched || !seenBefore) return [];
+    if (!watched || !seenBefore) return [];
     const normalizedSearch = searchQuery.trim().toLowerCase();
 
-    const list = movies.filter((m) => {
+    const list = tabMovies.filter((m) => {
       if (universeFilter !== 'Todos' && m.universe !== universeFilter) return false;
       const isWatched = Boolean(watched[m.id]);
       if (statusFilter === 'watched' && !isWatched) return false;
@@ -192,7 +249,7 @@ function WatchlistAppShell() {
       return avgB - avgA;
     });
   }, [
-    movies,
+    tabMovies,
     watched,
     seenBefore,
     lokiMode,
@@ -203,6 +260,16 @@ function WatchlistAppShell() {
     searchQuery,
     sortBy,
   ]);
+
+  const { curatedFiltered, customFiltered } = useMemo(() => {
+    const curated: typeof filteredMovies = [];
+    const custom: typeof filteredMovies = [];
+    for (const m of filteredMovies) {
+      if (m.isCustom) custom.push(m);
+      else curated.push(m);
+    }
+    return { curatedFiltered: curated, customFiltered: custom };
+  }, [filteredMovies]);
 
   const votingTalliesByMovie = useMemo(() => {
     const map = new Map<string, number>();
@@ -218,6 +285,47 @@ function WatchlistAppShell() {
   const shouldMountStreamPanel = Boolean(
     streamSetupOpen || streamState?.active || isBroadcasting || isWatchingStream
   );
+
+  const renderMovieCard = (movie: (typeof filteredMovies)[number]) => {
+    if (!room) return null;
+    const seenList = room.seenBefore[movie.id];
+    const reviews = room.reviews[movie.id];
+    const rating = ratingsByMovie[movie.id];
+    const isVotingOpen = room.voting.status === 'open';
+    const isLockedForMe = room.settings.lockProgress && !me?.isHost;
+
+    return (
+      <MovieCard
+        key={movie.id}
+        movie={movie}
+        watchedEntry={room.watched[movie.id]}
+        watchers={watchersByMovie[movie.id] ?? EMPTY_WATCHERS}
+        iSawBefore={me && seenList ? seenList.includes(me.id) : false}
+        seenCount={seenList ? seenList.length : 0}
+        isLockedForMe={isLockedForMe}
+        ratingAverage={rating ? rating.average : 0}
+        ratingCount={rating ? rating.count : 0}
+        reviewCount={reviews ? reviews.length : 0}
+        isVotingOpen={isVotingOpen}
+        myVote={room.voting.myVotedMovieId === movie.id}
+        isWinner={
+          room.voting.status === 'revealed' &&
+          room.voting.winnerMovieId === movie.id
+        }
+        isTieHighlight={tiebreakAnimation?.activeMovieId === movie.id}
+        tallyCount={votingTalliesByMovie.get(movie.id) ?? 0}
+        isHost={Boolean(me?.isHost)}
+        lokiMode={room.lokiMode}
+        onToggleWatched={toggleWatched}
+        onToggleSeenBefore={toggleSeenBefore}
+        onCastVote={castVote}
+        onRemoveVote={removeVote}
+        onStartWatchSession={startWatchSession}
+        onDeleteMovie={deleteMovie}
+        onOpenReview={setActiveReviewMovieId}
+      />
+    );
+  };
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -257,6 +365,10 @@ function WatchlistAppShell() {
           <VotingBanner />
           <FloatingReactions />
           <FilterBar
+            catalogTab={catalogTab}
+            onCatalogTabChange={handleCatalogTabChange}
+            curatedCount={curatedCount}
+            customCount={customCount}
             availableUniverses={availableUniverses}
             universeFilter={universeFilter}
             onUniverseChange={setUniverseFilter}
@@ -285,6 +397,23 @@ function WatchlistAppShell() {
             >
               <SlidesView movies={filteredMovies} />
             </Suspense>
+          ) : catalogTab === 'custom' && customCount === 0 ? (
+            <div className="rounded-2xl glass-panel border border-rose-500/25 p-8 text-center space-y-3">
+              <p className="text-sm font-semibold text-white">
+                Nenhum título adicionado pela galera ainda.
+              </p>
+              <p className="text-xs text-zinc-400 max-w-md mx-auto">
+                Adicione filmes e séries da Marvel, Disney / Pixar, Star Wars ou qualquer outro
+                título para aparecer nesta aba separada da maratona dos Vingadores.
+              </p>
+              <button
+                type="button"
+                onClick={handleOpenAddMovie}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-crimson-400 text-white text-xs font-bold uppercase tracking-wider transition cursor-pointer"
+              >
+                Adicionar primeiro título
+              </button>
+            </div>
           ) : filteredMovies.length === 0 ? (
             <div className="rounded-2xl glass-panel border border-zinc-800 p-8 text-center space-y-3">
               <p className="text-sm text-zinc-400">
@@ -299,50 +428,53 @@ function WatchlistAppShell() {
                 Limpar filtros
               </button>
             </div>
+          ) : catalogTab === 'all' && curatedFiltered.length > 0 && customFiltered.length > 0 ? (
+            <section aria-label="Lista de Filmes da Watchlist" className="space-y-8">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-zinc-800/80">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-display text-xl sm:text-2xl font-bold uppercase tracking-wide text-white">
+                      Maratona Vingadores
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[11px] font-bold text-rose-200 tabular-nums">
+                      {curatedFiltered.length}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  {curatedFiltered.map(renderMovieCard)}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-rose-500/30">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-display text-xl sm:text-2xl font-bold uppercase tracking-wide text-rose-200">
+                      Adicionados pela Galera
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[11px] font-bold text-rose-200 tabular-nums">
+                      {customFiltered.length}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCatalogTabChange('custom')}
+                    className="text-xs font-semibold text-rose-300 hover:text-rose-200 underline underline-offset-2 cursor-pointer"
+                  >
+                    Ver só adicionados
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  {customFiltered.map(renderMovieCard)}
+                </div>
+              </div>
+            </section>
           ) : (
             <section
               aria-label="Lista de Filmes da Watchlist"
               className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
             >
-              {filteredMovies.map((movie) => {
-                const seenList = room.seenBefore[movie.id];
-                const reviews = room.reviews[movie.id];
-                const rating = ratingsByMovie[movie.id];
-                const isVotingOpen = room.voting.status === 'open';
-                const isLockedForMe = room.settings.lockProgress && !me?.isHost;
-
-                return (
-                  <MovieCard
-                    key={movie.id}
-                    movie={movie}
-                    watchedEntry={room.watched[movie.id]}
-                    watchers={watchersByMovie[movie.id] ?? EMPTY_WATCHERS}
-                    iSawBefore={me && seenList ? seenList.includes(me.id) : false}
-                    seenCount={seenList ? seenList.length : 0}
-                    isLockedForMe={isLockedForMe}
-                    ratingAverage={rating ? rating.average : 0}
-                    ratingCount={rating ? rating.count : 0}
-                    reviewCount={reviews ? reviews.length : 0}
-                    isVotingOpen={isVotingOpen}
-                    myVote={room.voting.myVotedMovieId === movie.id}
-                    isWinner={
-                      room.voting.status === 'revealed' &&
-                      room.voting.winnerMovieId === movie.id
-                    }
-                    isTieHighlight={tiebreakAnimation?.activeMovieId === movie.id}
-                    tallyCount={votingTalliesByMovie.get(movie.id) ?? 0}
-                    isHost={Boolean(me?.isHost)}
-                    lokiMode={room.lokiMode}
-                    onToggleWatched={toggleWatched}
-                    onToggleSeenBefore={toggleSeenBefore}
-                    onCastVote={castVote}
-                    onRemoveVote={removeVote}
-                    onStartWatchSession={startWatchSession}
-                    onDeleteMovie={deleteMovie}
-                    onOpenReview={setActiveReviewMovieId}
-                  />
-                );
-              })}
+              {filteredMovies.map(renderMovieCard)}
             </section>
           )}
         </main>
@@ -369,7 +501,11 @@ function WatchlistAppShell() {
       {lobbyOpen && <LobbyModal />}
       {addMovieOpen && (
         <Suspense fallback={null}>
-          <CustomMovieModal open={addMovieOpen} onClose={handleCloseAddMovie} />
+          <CustomMovieModal
+            open={addMovieOpen}
+            onClose={handleCloseAddMovie}
+            onAdded={handleMovieAdded}
+          />
         </Suspense>
       )}
       {activeReviewMovieId && (

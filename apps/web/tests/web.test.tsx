@@ -454,7 +454,7 @@ describe('@doomsday/web components & solo engine', () => {
       });
       expect(setParametersCalls).toContainEqual(
         expect.objectContaining({
-          degradationPreference: 'maintain-resolution',
+          degradationPreference: 'maintain-framerate',
           encodings: [
             expect.objectContaining({
               maxBitrate: 6_500_000,
@@ -476,7 +476,7 @@ describe('@doomsday/web components & solo engine', () => {
       );
       expect(setParametersCalls).toContainEqual(
         expect.objectContaining({
-          degradationPreference: 'maintain-resolution',
+          degradationPreference: 'maintain-framerate',
           encodings: [
             expect.objectContaining({
               maxBitrate: 9_000_000,
@@ -485,6 +485,16 @@ describe('@doomsday/web components & solo engine', () => {
             }),
           ],
         })
+      );
+
+      const { scoreVideoCodecMime } = await import(
+        '../src/features/watch-party/webrtcStreamManager'
+      );
+      expect(scoreVideoCodecMime('video/vp8', true)).toBeLessThan(
+        scoreVideoCodecMime('video/h264', true)
+      );
+      expect(scoreVideoCodecMime('video/h264', false)).toBeLessThan(
+        scoreVideoCodecMime('video/vp8', false)
       );
 
       mgr.dispose();
@@ -622,6 +632,133 @@ describe('@doomsday/web components & solo engine', () => {
       }
     } finally {
       localStorage.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('separates Avengers curated list from added Disney / Pixar titles using catalog tabs and sections', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
+
+    try {
+      render(<App />);
+      const soloBtn = await screen.findByRole('button', {
+        name: /continuar no modo solo/i,
+      });
+      fireEvent.click(soloBtn);
+
+      await screen.findByTestId('catalog-tab-all');
+      expect(screen.getByTestId('catalog-tab-avengers')).toHaveTextContent('14');
+      expect(screen.getByTestId('catalog-tab-custom')).toHaveTextContent('0');
+
+      // Open CustomMovieModal -> switch to Disney / Pixar quick suggestions -> add first (O Rei Leão)
+      fireEvent.click(screen.getByTestId('filterbar-add-movie-btn'));
+      fireEvent.click(await screen.findByTestId('suggestion-cat-disney'));
+      expect(screen.getByText('O Rei Leão')).toBeInTheDocument();
+      expect(screen.getByText('Toy Story')).toBeInTheDocument();
+
+      const addButtons = screen.getAllByRole('button', { name: /^adicionar$/i });
+      fireEvent.click(addButtons[0]!);
+
+      // Todos tab shows 15 cards split into two separated headings
+      expect(await screen.findAllByTestId(/^movie-card-/)).toHaveLength(15);
+      expect(screen.getByRole('heading', { name: /^maratona vingadores$/i, level: 2 })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^adicionados pela galera$/i, level: 2 })).toBeInTheDocument();
+      expect(screen.getByTestId('catalog-tab-custom')).toHaveTextContent('1');
+
+      // Maratona Vingadores tab shows only the 14 curated items
+      fireEvent.click(screen.getByTestId('catalog-tab-avengers'));
+      expect(screen.getAllByTestId(/^movie-card-/)).toHaveLength(14);
+      expect(screen.queryByText('O Rei Leão')).not.toBeInTheDocument();
+
+      // Adicionados tab shows only the added Disney / Pixar title
+      fireEvent.click(screen.getByTestId('catalog-tab-custom'));
+      expect(screen.getAllByTestId(/^movie-card-/)).toHaveLength(1);
+      expect(screen.getByText('O Rei Leão')).toBeInTheDocument();
+
+      // Back to Todos restores both separated sections
+      fireEvent.click(screen.getByTestId('catalog-tab-all'));
+      expect(screen.getAllByTestId(/^movie-card-/)).toHaveLength(15);
+      expect(screen.getByRole('heading', { name: /adicionados pela galera/i })).toBeInTheDocument();
+    } finally {
+      localStorage.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('auto-reconnects once on transient WebRTC viewer failure before surfacing failed state', async () => {
+    vi.useFakeTimers();
+    const { WebRtcScreenStreamManager } = await import(
+      '../src/features/watch-party/webrtcStreamManager'
+    );
+
+    class FakeMediaStream {
+      readonly tracks: unknown[];
+      constructor(tracks: unknown[] = []) {
+        this.tracks = tracks;
+      }
+      getTracks() {
+        return this.tracks;
+      }
+    }
+    class FakePeerConnection {
+      static lastInstance: FakePeerConnection | null = null;
+      ontrack: ((evt: { track?: unknown; streams?: unknown[]; receiver?: Record<string, unknown> }) => void) | null = null;
+      onicecandidate: ((evt: { candidate: null }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      remoteDescription: unknown = null;
+      connectionState = 'new';
+      constructor() {
+        FakePeerConnection.lastInstance = this;
+      }
+      async setRemoteDescription(desc: unknown) {
+        this.remoteDescription = desc;
+      }
+      async createAnswer() {
+        return { type: 'answer', sdp: 'v=0\r\nfake' };
+      }
+      async setLocalDescription() {}
+      async addIceCandidate() {}
+      close() {}
+    }
+
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    vi.stubGlobal('RTCPeerConnection', FakePeerConnection);
+
+    try {
+      const sentWs: unknown[] = [];
+      const states: string[] = [];
+
+      const mgr = new WebRtcScreenStreamManager({
+        sendWs: (evt) => sentWs.push(evt),
+        onLocalStreamChange: vi.fn(),
+        onRemoteStreamChange: vi.fn(),
+        onViewerStateChange: (s) => states.push(s),
+        onHostStreamEndedUnexpectedly: vi.fn(),
+        onError: vi.fn(),
+      });
+
+      await mgr.handleSignal('host1', 'stream-retry', { kind: 'offer', sdp: 'v=0\r\noffer' });
+      const pc1 = FakePeerConnection.lastInstance!;
+      pc1.connectionState = 'failed';
+      pc1.onconnectionstatechange?.();
+
+      // First failure keeps connecting and retries stream:join after 1.2s
+      expect(states[states.length - 1]).toBe('connecting');
+      expect(sentWs.filter((e) => (e as { type?: string }).type === 'stream:join')).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1_250);
+      expect(sentWs.filter((e) => (e as { type?: string }).type === 'stream:join')).toHaveLength(1);
+
+      // Second failure on same stream transitions to failed
+      pc1.connectionState = 'failed';
+      pc1.onconnectionstatechange?.();
+      expect(states[states.length - 1]).toBe('failed');
+
+      mgr.dispose();
+    } finally {
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });

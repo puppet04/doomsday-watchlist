@@ -4,8 +4,13 @@ import { LayoutGrid, Plus, Presentation, RotateCcw, Search, X } from 'lucide-rea
 import { useRoom } from '../../store/RoomContext';
 
 export type SortOrder = 'order' | 'runtime_asc' | 'runtime_desc' | 'rating_desc';
+export type CatalogTab = 'all' | 'avengers' | 'custom';
 
 interface FilterBarProps {
+  catalogTab?: CatalogTab;
+  onCatalogTabChange?: (tab: CatalogTab) => void;
+  curatedCount?: number;
+  customCount?: number;
   availableUniverses: readonly string[];
   universeFilter: string;
   onUniverseChange: (universe: string) => void;
@@ -25,6 +30,10 @@ interface FilterBarProps {
 }
 
 export const FilterBar = memo(function FilterBar({
+  catalogTab = 'all',
+  onCatalogTabChange,
+  curatedCount,
+  customCount,
   availableUniverses,
   universeFilter,
   onUniverseChange,
@@ -44,38 +53,56 @@ export const FilterBar = memo(function FilterBar({
 }: FilterBarProps) {
   const { viewMode, setViewMode } = useRoom();
 
+  const tabItems: Array<{ id: CatalogTab; label: string; count?: number }> = [
+    { id: 'all', label: 'Todos', count: totalCount },
+    { id: 'avengers', label: 'Maratona Vingadores', count: curatedCount },
+    { id: 'custom', label: 'Adicionados', count: customCount },
+  ];
+
   return (
     <div className="mb-6 rounded-2xl glass-panel border border-zinc-800/80 p-3.5 sm:p-4 space-y-3">
+      {/* Primary row: Catalog tabs + single Add button + Grid/Slides toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        {/* Dynamic Universe / Category filters */}
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label="Filtrar por universo"
-        >
-          {availableUniverses.map((u) => {
-            const active = universeFilter === u;
-            return (
-              <button
-                key={u}
-                type="button"
-                onClick={() => {
-                  if (u === 'Todos' && universeFilter === 'Todos' && statusFilter !== 'all') {
-                    onStatusChange('all');
-                  }
-                  onUniverseChange(u);
-                }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition active:scale-95 cursor-pointer ${
-                  active
-                    ? 'bg-rose-600 text-white font-bold shadow-sm shadow-rose-900/40'
-                    : 'bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700/80 text-zinc-300'
-                }`}
-              >
-                {u}
-              </button>
-            );
-          })}
-        </div>
+        {onCatalogTabChange ? (
+          <div
+            role="group"
+            aria-label="Abas do catálogo"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-obsidian-950 border border-zinc-800 max-w-full"
+          >
+            {tabItems.map((tab) => {
+              const active = catalogTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`catalog-tab-${tab.id}`}
+                  onClick={() => onCatalogTabChange(tab.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition active:scale-95 cursor-pointer ${
+                    active
+                      ? 'bg-rose-600 text-white shadow-sm shadow-rose-950/60'
+                      : 'text-zinc-400 hover:text-white hover:bg-obsidian-800/70'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none font-bold tabular-nums ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-zinc-800 text-zinc-300'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div />
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           {onOpenAddMovie && (
@@ -118,6 +145,36 @@ export const FilterBar = memo(function FilterBar({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Dynamic Universe / Category filters */}
+      <div
+        className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-800/80"
+        role="group"
+        aria-label="Filtrar por universo"
+      >
+        {availableUniverses.map((u) => {
+          const active = universeFilter === u;
+          return (
+            <button
+              key={u}
+              type="button"
+              onClick={() => {
+                if (u === 'Todos' && universeFilter === 'Todos' && statusFilter !== 'all') {
+                  onStatusChange('all');
+                }
+                onUniverseChange(u);
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition active:scale-95 cursor-pointer ${
+                active
+                  ? 'bg-rose-600 text-white font-bold shadow-sm shadow-rose-900/40'
+                  : 'bg-obsidian-950 hover:bg-obsidian-700 border border-zinc-700/80 text-zinc-300'
+              }`}
+            >
+              {u}
+            </button>
+          );
+        })}
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-zinc-800/80">
